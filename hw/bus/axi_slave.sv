@@ -64,16 +64,10 @@ module axi_slave #(
 
         always_ff @(posedge axi_ACLK `ifdef ASYNC or negedge axi_ARESETN `endif) begin : write_handshake
             if (!axi_ARESETN) begin 
-                write_channel.AWREADY <= 1'b1;
-                write_channel.WREADY <= 1'b1;
                 write_channel.BVALID <= 1'b0;
 
                 write_channel.BRESP <= OKAY;
             end else begin 
-                /* Ready if no external condition require a stall */
-                write_channel.AWREADY <= write_ready_i;
-                write_channel.WREADY <= write_ready_i;
-
                 if (write_done_i) begin 
                     /* Response is valid if data stream ended */
                     write_channel.BVALID <= 1'b1;
@@ -87,6 +81,9 @@ module axi_slave #(
                 end
             end 
         end : write_handshake
+
+    assign write_channel.AWREADY = axi_ARESETN & write_ready_i & !write_busy_i & !write_bus_taken_i;
+    assign write_channel.WREADY = write_channel.AWREADY;
 
     /* Slave is busy if it's processing a transaction */
     assign write_busy_o = write_busy_i;
@@ -113,23 +110,18 @@ module axi_slave #(
 //====================================================================================
 
         always_ff @(posedge axi_ACLK) begin : read_transaction_info
-            read_channel.RDATA <= read_data_i;
+            if (read_done_i) read_channel.RDATA <= read_data_i;
         end : read_transaction_info
 
 
         always_ff @(posedge axi_ACLK `ifdef ASYNC or negedge axi_ARESETN `endif) begin : read_handshake
             if (!axi_ARESETN) begin 
-                read_channel.ARREADY <= 1'b1;
                 read_channel.RVALID <= 1'b0;
 
                 read_channel.RRESP <= OKAY;
             end else begin 
-                /* Ready to accept address if no external condition require a stall */
-                read_channel.ARREADY <= read_ready_i;
-
-                read_channel.RRESP <= read_error_i ? SLVERR : OKAY;
-                
-                if (read_done_i) begin 
+                if (read_done_i) begin
+                    read_channel.RRESP <= read_error_i ? SLVERR : OKAY;
                     /* Data on bus is valid */
                     read_channel.RVALID <= 1'b1;
                 end else begin 
@@ -142,6 +134,7 @@ module axi_slave #(
         end : read_handshake
 
     /* Slave is busy if it's processing a transaction */
+    assign read_channel.ARREADY = axi_ARESETN & read_ready_i & !read_busy_i & !read_bus_taken_i;
     assign read_busy_o = read_busy_i;
 
     /* If the Master has presented a valid address and the Slave is ready to accept a transaction */

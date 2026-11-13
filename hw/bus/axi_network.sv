@@ -7,29 +7,30 @@ module axi_network #(
 
     /* Slave's address boundaries */
     parameter int LOW_SLAVE_ADDRESS [AXI_SLAVE_NUMBER] = '{AXI_SLAVE_NUMBER{'0}},
-    parameter int HIGH_SLAVE_ADDRESS [AXI_SLAVE_NUMBER] = '{AXI_SLAVE_NUMBER{'1}}
+    parameter int HIGH_SLAVE_ADDRESS [AXI_SLAVE_NUMBER] = '{AXI_SLAVE_NUMBER{'1}},
+    parameter int AXI_MASTER_NUMBER = 2
 ) (
     /* Global signals */
     input logic axi_ACLK,
     input logic axi_ARESETN,
-    output logic axi_write_error_o,
-    output logic axi_read_error_o,
+    output logic [AXI_MASTER_NUMBER - 1:0] axi_write_error_o,
+    output logic [AXI_MASTER_NUMBER - 1:0] axi_read_error_o,
 
     /* Master write interface */
-    input logic write_start_i,
-    input logic [31:0] write_address_i,
-    input logic [31:0] write_data_i,
-    input logic [3:0] write_strobe_i,
-    output logic write_done_o,
-    output logic write_cts_o,
+    input logic [AXI_MASTER_NUMBER - 1:0] write_start_i,
+    input logic [AXI_MASTER_NUMBER - 1:0][31:0] write_address_i,
+    input logic [AXI_MASTER_NUMBER - 1:0][31:0] write_data_i,
+    input logic [AXI_MASTER_NUMBER - 1:0][3:0] write_strobe_i,
+    output logic [AXI_MASTER_NUMBER - 1:0] write_done_o,
+    output logic [AXI_MASTER_NUMBER - 1:0] write_cts_o,
 
     /* Master read interface */
-    input logic read_start_i,
-    input logic read_invalid_i,
-    input logic [31:0] read_address_i,
-    output logic [31:0] read_data_o,
-    output logic read_done_o,
-    output logic read_cts_o,
+    input logic [AXI_MASTER_NUMBER - 1:0] read_start_i,
+    input logic [AXI_MASTER_NUMBER - 1:0] read_invalid_i,
+    input logic [AXI_MASTER_NUMBER - 1:0][31:0] read_address_i,
+    output logic [AXI_MASTER_NUMBER - 1:0][31:0] read_data_o,
+    output logic [AXI_MASTER_NUMBER - 1:0] read_done_o,
+    output logic [AXI_MASTER_NUMBER - 1:0] read_cts_o,
 
 
     /* Slave write interface */
@@ -56,42 +57,38 @@ module axi_network #(
 //      AXI MASTER INTERFACE LOGIC
 //====================================================================================
 
-    /* AXI Interconnection */
-    axi_write_interface axi_master_write_channel();
-    axi_read_interface axi_master_read_channel();
+    axi_write_interface axi_master_write_channel[AXI_MASTER_NUMBER - 1:0]();
+    axi_read_interface axi_master_read_channel[AXI_MASTER_NUMBER - 1:0]();
+    axi_response_t [AXI_MASTER_NUMBER - 1:0] write_response, read_response;
 
-    /* Router flow control signals */
-    logic clear2send_write_trx, clear2send_read_trx; 
-    axi_response_t write_response, read_response;
+    for (genvar m = 0; m < AXI_MASTER_NUMBER; m++) begin : masters
+        axi_master endpoint (
+            .axi_ACLK    ( axi_ACLK    ),
+            .axi_ARESETN ( axi_ARESETN ),
 
-    axi_master axi_master_interface (
-        .axi_ACLK    ( axi_ACLK    ), 
-        .axi_ARESETN ( axi_ARESETN ),  
+            .write_channel ( axi_master_write_channel[m] ),
+            .read_channel  ( axi_master_read_channel[m]  ),
 
-        .write_channel ( axi_master_write_channel ), 
-        .read_channel  ( axi_master_read_channel  ), 
+            .write_start_i    (write_start_i[m]   ),
+            .write_address_i  (write_address_i[m] ),
+            .write_data_i     (write_data_i[m]    ),
+            .write_strobe_i   (write_strobe_i[m]  ),
+            .write_done_o     (write_done_o[m]    ),
+            .write_cts_o      (write_cts_o[m]     ),
+            .write_response_o (write_response[m]  ),
 
-        .router_write_cts_i ( clear2send_write_trx ),
-        .router_read_cts_i  ( clear2send_read_trx  ),
+            .read_start_i    ( read_start_i[m]   ),
+            .read_invalid_i  ( read_invalid_i[m] ),
+            .read_address_i  ( read_address_i[m] ),
+            .read_data_o     ( read_data_o[m]    ),
+            .read_done_o     ( read_done_o[m]    ),
+            .read_cts_o      ( read_cts_o[m]     ),
+            .read_response_o ( read_response[m]  )
+        );
 
-        .write_start_i    ( write_start_i   ),
-        .write_address_i  ( write_address_i ),
-        .write_data_i     ( write_data_i    ),
-        .write_strobe_i   ( write_strobe_i  ),
-        .write_done_o     ( write_done_o    ),
-        .write_cts_o      ( write_cts_o     ),
-        .write_response_o ( write_response  ),
-
-        .read_start_i    ( read_start_i   ),
-        .read_invalid_i  ( read_invalid_i ),
-        .read_address_i  ( read_address_i ),
-        .read_data_o     ( read_data_o    ),
-        .read_done_o     ( read_done_o    ),
-        .read_cts_o      ( read_cts_o     ),
-        .read_response_o ( read_response  ) 
-    );
-
-
+        assign axi_write_error_o[m] = write_done_o[m] & write_response[m][1];
+        assign axi_read_error_o[m] = read_done_o[m] & read_response[m][1];
+    end
 
 //====================================================================================
 //      AXI SLAVE INTERFACE LOGIC
@@ -101,7 +98,6 @@ module axi_network #(
     axi_write_interface axi_slave_write_channel[AXI_SLAVE_NUMBER - 1:0]();
     axi_read_interface axi_slave_read_channel[AXI_SLAVE_NUMBER - 1:0]();
     
-    logic [AXI_SLAVE_NUMBER - 1:0] slave_write_match, slave_read_match, slave_write_busy, slave_read_busy, write_bus_taken, read_bus_taken;
 
     genvar i; generate
 
@@ -113,12 +109,12 @@ module axi_network #(
                 .write_channel ( axi_slave_write_channel[i] ),
                 .read_channel  ( axi_slave_read_channel[i]  ),
 
-                .write_bus_taken_i ( write_bus_taken[i]   ),
-                .write_match_o     ( slave_write_match[i] ),
-                .write_busy_o      ( slave_write_busy[i]  ),
-                .read_bus_taken_i  ( read_bus_taken[i]    ),
-                .read_match_o      ( slave_read_match[i]  ),
-                .read_busy_o       ( slave_read_busy[i]   ),
+                .write_bus_taken_i ( 1'b0 ),
+                .write_match_o     (      ),
+                .write_busy_o      (      ),
+                .read_bus_taken_i  ( 1'b0 ),
+                .read_match_o      (      ),
+                .read_busy_o       (      ),
 
                 .write_error_i   ( write_error_i[i]   ),
                 .write_done_i    ( write_done_i[i]    ),
@@ -146,9 +142,13 @@ module axi_network #(
 //      AXI ROUTER LOGIC
 //====================================================================================
 
-    logic axi_write_error, axi_read_error;
-
-    axi_router #(AXI_SLAVE_NUMBER) router (
+    axi_router #(
+        .N_SLAVE  ( AXI_SLAVE_NUMBER  ),
+        .N_MASTER ( AXI_MASTER_NUMBER ),
+        
+        .LOW_SLAVE_ADDRESS  ( LOW_SLAVE_ADDRESS  ),
+        .HIGH_SLAVE_ADDRESS ( HIGH_SLAVE_ADDRESS )
+    ) router (
         .clk_i   ( axi_ACLK    ),
         .rst_n_i ( axi_ARESETN ),
 
@@ -156,26 +156,9 @@ module axi_network #(
         .master_read_channel  ( axi_master_read_channel  ),
 
         .slave_write_channel ( axi_slave_write_channel ),
-        .slave_read_channel  ( axi_slave_read_channel  ),
-
-        .slave_write_match_i ( slave_write_match ),
-        .slave_write_busy_i  ( slave_write_busy  ),
-        .slave_read_match_i  ( slave_read_match  ),
-        .slave_read_busy_i   ( slave_read_busy   ),
-
-        .slave_write_bus_taken_o ( write_bus_taken ),
-        .slave_read_bus_taken_o  ( read_bus_taken  ),
-
-        .axi_write_error_o ( axi_write_error ),
-        .axi_read_error_o  ( axi_read_error  ),
-
-        .master_write_cts_o ( clear2send_write_trx ),
-        .master_read_cts_o  ( clear2send_read_trx  )
+        .slave_read_channel  ( axi_slave_read_channel  )
     );
 
-    assign axi_write_error_o = axi_write_error | ((write_response == DECERR) | (write_response == SLVERR));
-    assign axi_read_error_o = axi_read_error | ((read_response == DECERR) | (read_response == SLVERR));
+endmodule : axi_network
 
-endmodule : axi_network 
-
-`endif 
+`endif

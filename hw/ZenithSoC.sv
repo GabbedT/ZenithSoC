@@ -293,7 +293,16 @@ module ZenithSoC #(
 //====================================================================================
 
     /* Master nets */
-    logic write_bus_error, read_bus_error; logic [3:0] master_write_strobe; logic write_cts, read_cts;
+    logic [1:0] write_bus_error, read_bus_error;
+    logic [3:0] master_write_strobe;
+    logic [1:0] master_write_done, master_read_done, write_cts, read_cts;
+    logic [1:0][31:0] master_read_data;
+    logic [31:0] pending_read_address, pending_write_address, pending_write_data;
+    logic [3:0] pending_write_strobe;
+
+    assign io_store_channel.done = master_write_done[0];
+    assign io_load_channel.valid = master_read_done[0];
+    assign io_load_channel.data = master_read_data[0];
 
     /* Slave nets */
     logic [NETWORK_DEVICES - 1:0] write_error, write_done, write_busy, write_ready, write_request; 
@@ -304,26 +313,33 @@ module ZenithSoC #(
 
     logic store_pending, load_pending;
 
-    axi_network #(NETWORK_DEVICES, LOW_SLAVE_ADDRESS, HIGH_SLAVE_ADDRESS) interconnection (
+    /* Port 0 is the CPU. Port 1 is reserved for the future DMA; replace its
+     * zero request/payload tie-offs when the DMA is instantiated. */
+    axi_network #(
+        .AXI_SLAVE_NUMBER(NETWORK_DEVICES),
+        .LOW_SLAVE_ADDRESS(LOW_SLAVE_ADDRESS),
+        .HIGH_SLAVE_ADDRESS(HIGH_SLAVE_ADDRESS),
+        .AXI_MASTER_NUMBER(2)
+    ) interconnection (
         .axi_ACLK    ( sys_clk   ),
         .axi_ARESETN ( reset_n ),
 
         .axi_write_error_o ( write_bus_error ),
         .axi_read_error_o  ( read_bus_error  ),
 
-        .write_start_i   ( io_store_channel.request | store_pending ),
-        .write_address_i ( io_store_channel.address                 ),
-        .write_data_i    ( io_store_channel.data                    ),
-        .write_strobe_i  ( master_write_strobe                      ),
-        .write_done_o    ( io_store_channel.done                    ),
-        .write_cts_o     ( write_cts                                ),
+        .write_start_i   ( {1'b0, io_store_channel.request | store_pending} ),
+        .write_address_i ( {32'b0, store_pending ? pending_write_address : io_store_channel.address} ),
+        .write_data_i    ( {32'b0, store_pending ? pending_write_data : io_store_channel.data} ),
+        .write_strobe_i  ( {4'b0, store_pending ? pending_write_strobe : master_write_strobe} ),
+        .write_done_o    ( master_write_done ),
+        .write_cts_o     ( write_cts ),
 
-        .read_start_i   ( io_load_channel.request | load_pending   ),
-        .read_invalid_i ( io_load_channel.invalidate               ),
-        .read_address_i ( io_load_channel.address                  ),
-        .read_data_o    ( io_load_channel.data                     ),
-        .read_done_o    ( io_load_channel.valid                    ),
-        .read_cts_o     ( read_cts                                 ),
+        .read_start_i   ( {1'b0, io_load_channel.request | load_pending} ),
+        .read_invalid_i ( {1'b0, io_load_channel.invalidate} ),
+        .read_address_i ( {32'b0, load_pending ? pending_read_address : io_load_channel.address} ),
+        .read_data_o    ( master_read_data ),
+        .read_done_o    ( master_read_done ),
+        .read_cts_o     ( read_cts ),
 
         .write_error_i   ( write_error   ),
         .write_done_i    ( write_done    ),
@@ -344,26 +360,33 @@ module ZenithSoC #(
     );
 
 
-        always_ff @(posedge sys_clk `ifdef ASYNC or negedge rst_n_i `endif) begin
-            if (!rst_n_i) begin 
+    /* CPU requests are pulses, while the bus accepts start & CTS. Retain a
+     * pulse and its payload if a previous cancelled read is still draining. */
+    always_ff @(posedge sys_clk `ifdef ASYNC or negedge reset_n `endif) begin
+        if (!reset_n) begin
+            load_pending <= 1'b0;
+            store_pending <= 1'b0;
+        end else begin
+            if (io_load_channel.invalidate) begin
                 load_pending <= 1'b0;
+            end else if (read_cts[0]) begin
+                load_pending <= 1'b0;
+            end else if (io_load_channel.request && !load_pending) begin
+                load_pending <= 1'b1;
+                pending_read_address <= io_load_channel.address;
+            end
+            if (write_cts[0]) begin
                 store_pending <= 1'b0;
-            end else begin 
-                if (!read_cts) begin
-                    load_pending <= io_load_channel.request;
-                end else begin
-                    load_pending <= 1'b0;
-                end
-                
-                if (!write_cts) begin
-                    store_pending <= io_store_channel.request;
-                end else begin
-                    store_pending <= 1'b0;
-                end
-            end 
-        end 
+            end else if (io_store_channel.request && !store_pending) begin
+                store_pending <= 1'b1;
+                pending_write_address <= io_store_channel.address;
+                pending_write_data <= io_store_channel.data;
+                pending_write_strobe <= master_write_strobe;
+            end
+        end
+    end
 
-    assign interrupt_source[BUS_ERROR_IRQ] = write_bus_error | read_bus_error;
+    assign interrupt_source[BUS_ERROR_IRQ] = write_bus_error[0] | read_bus_error[0];
 
         always_comb begin
             /* Default values */
@@ -818,7 +841,8 @@ module ZenithSoC #(
         .load_address_i ( read_address[_BOOT_] >> 2  ),
         .load_data_o    ( read_data[_BOOT_]          ),
         .load_done_o    ( read_done[_BOOT_]          ),
-        .load_invalid_i ( io_load_channel.invalidate ),
+        // The bus master drains and discards cancelled responses.
+        .load_invalid_i ( 1'b0 ),
 
         .fetch_i         ( rom_fetch_channel.fetch        ),
         .invalidate_i    ( rom_fetch_channel.invalidate   ),
@@ -913,7 +937,7 @@ module ZenithSoC #(
 
     logic load; 
     
-    assign load = read_request[_NC_MEM_] & !io_load_channel.invalidate;
+    assign load = read_request[_NC_MEM_];
 
         always_ff @(posedge sys_clk `ifdef ASYNC or negedge reset_n `endif) begin
             if (!reset_n) begin

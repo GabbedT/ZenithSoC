@@ -4,132 +4,143 @@ AXI Bus
 Overview
 --------
 
-The AXI Bus implements a simplified AXI4-Lite interconnect for connecting the RISC-V core to memory-mapped peripherals. The system provides a single master interface with configurable multiple slave devices through address-based routing.
+The peripheral interconnect has two master ports by default: CPU at index 0
+and a reserved DMA port at index 1. ``AXI_MASTER_NUMBER`` can also select a
+single master or a larger number. Slave address ranges remain configurable.
+Read and write arbitration are independent, so a read and a write can proceed
+concurrently, including transactions from different masters.
 
-The implementation follows ARM AMBA AXI4-Lite protocol with separated read and write channels, full handshaking, and error response propagation.
-
-Features
-~~~~~~~~
-
-* AXI4-Lite compliant protocol
-* Single master, multiple slave architecture
-* Configurable slave address ranges
-* Separate read and write channels
-* Full handshaking with VALID/READY signals
-* Error response support (OKAY, SLVERR, DECERR)
-* Shared signal bus for reduced routing
-* Flow control with Clear-to-Send (CTS) mechanism
-* Address decode error detection
+This is a single-beat, 32-bit interconnect with native start/CTS interfaces
+and internal AXI4-Lite-style channels. The internal write adapter presents
+address and data together; this is not an interface for arbitrary external
+AXI masters with independently arriving AW and W channels.
 
 Architecture
 ------------
 
-The AXI Bus consists of three main components:
+* ``axi_master`` buffers one request per direction for each master.
+* ``axi_arbiter`` selects requesters in round-robin order, independently for
+  reads and writes. It holds its grant until completion or cancellation of
+  an unissued read.
+* ``axi_router`` decodes the selected address, drives only the matching slave,
+  and retains the response destination until completion.
+* ``axi_slave`` translates bus handshakes to peripheral request/done signals.
 
-* **AXI Master**: Initiates read/write transactions from CPU
-* **AXI Router**: Routes transactions to appropriate slaves based on address
-* **AXI Slave**: Interfaces peripherals to the bus
+There is one outstanding transaction per direction across the fabric, plus
+one buffered request per direction at each waiting master. Even accesses to
+different slaves share their direction's arbiter. A slow slave blocks that
+direction until it responds; arbitration does not impose a timeout. With
+responsive slaves, a continuously pending master is served after at most
+``AXI_MASTER_NUMBER - 1`` other transactions.
 
-Router Operation
-~~~~~~~~~~~~~~~~
+An uncontended request reaches the slave in the cycle after master input
+acceptance. Arbitration adds no register stage to that path. Masters can
+submit the next transaction on the cycle of the previous completion.
+The fabric does not pipeline multiple outstanding transactions in one
+direction; throughput is limited by slave response latency. CPU private
+region accesses already wait for their responses.
 
-The router performs address-based arbitration:
+Master Interface
+----------------
 
-**Address Matching:**
+All master-side signals are packed arrays indexed by master number.
+Addresses and data have shape ``[AXI_MASTER_NUMBER-1:0][31:0]``; strobes have
+shape ``[AXI_MASTER_NUMBER-1:0][3:0]``. Start, CTS, done, invalidation and error
+signals have shape ``[AXI_MASTER_NUMBER-1:0]``.
 
-Each slave has a configurable address range [LOW_SLAVE_ADDRESS, HIGH_SLAVE_ADDRESS]. The router compares the master's address against all slave ranges and selects the matching slave.
+* A request is accepted on a rising clock edge with ``start_i[m] && cts_o[m]``.
+  Hold start and the payload until this handshake. Once accepted, the master
+  adapter retains the payload through arbitration and slave backpressure.
+* Each direction has its own CTS and completion. Do not submit a second
+  request while its CTS is low. A pulse-only source must retain a stalled
+  request externally, as the CPU adapter in ``ZenithSoC.sv`` does.
+* ``write_done_o[m]`` or ``read_done_o[m]`` completes exactly one request.
+  Read data is valid with read done. Responses are always consumed; the
+  native interface has no response-backpressure input.
+* Errors assert only with the owning master's done signal. A peripheral
+  error returns SLVERR; an unmapped address returns DECERR without accessing
+  a slave. Both cases complete normally and release arbitration.
+* Read and write ordering is preserved separately per master. There is no
+  implicit ordering between the two directions or between different masters.
+  A DMA must wait for completion when it needs a read/write dependency.
 
-**Routing Logic:**
+Read Cancellation
+~~~~~~~~~~~~~~~~~
 
-* Only one slave can match at a time (non-overlapping ranges enforced)
-* If no slave matches, a decode error (DECERR) is generated
-* The router maintains connection until transaction completes
+``read_invalid_i[m]`` cancels only that master's read. Invalidation wins over
+new input acceptance and suppresses completion in the same cycle.
 
-**Shared Signals:**
+Before a slave accepts the address, cancellation removes the request without
+a peripheral access. After acceptance, the bus drains the response and
+discards its data, completion and error. CTS remains low until that drain
+finishes. An accepted peripheral operation cannot be undone.
 
-To reduce routing, address and data signals are broadcast to all slaves. Only the selected slave interprets them as valid based on handshaking signals.
-
-**Bus Busy Handling:**
-
-When a slave is busy:
-
-* ``master_cts`` is deasserted if master tries to switch slaves
-* ``master_cts`` remains asserted if targeting the same busy slave
-* Other slaves see ``bus_taken`` signal to ignore transactions
+Peripherals must always complete accepted requests, including cancelled CPU
+reads. Do not connect a CPU flush directly to a shared slave's cancellation
+input: that could abort a different master's transaction or prevent the bus
+from draining a response. Boot RAM and non-cacheable RAM use this rule in
+``ZenithSoC.sv``. Reset clears pending requests, grants and responses.
 
 Configuration
 -------------
 
-Network Parameters
-~~~~~~~~~~~~~~~~~~
-
 .. code-block:: systemverilog
 
    axi_network #(
-       .AXI_SLAVE_NUMBER   ( 4                  ),
+       .AXI_SLAVE_NUMBER   ( NETWORK_DEVICES    ),
        .LOW_SLAVE_ADDRESS  ( LOW_SLAVE_ADDRESS  ),
-       .HIGH_SLAVE_ADDRESS ( HIGH_SLAVE_ADDRESS )
-   ) axi_bus (
-       // connections
+       .HIGH_SLAVE_ADDRESS ( HIGH_SLAVE_ADDRESS ),
+       .AXI_MASTER_NUMBER  ( 2                  )
+   ) interconnection (
+       // Master arrays: [0] CPU, [1] DMA.
+       // Slave arrays retain their existing indices.
    );
 
-**Parameters:**
+Ranges are inclusive, must not overlap, and must satisfy low <= high.
+Gaps are allowed. The master count parameter follows the existing three
+parameters so their positional order remains unchanged; use named parameters
+in new code. Legacy scalar connections require ``AXI_MASTER_NUMBER=1`` and
+must follow the start/CTS handshake.
 
-* ``AXI_SLAVE_NUMBER``: Number of slave devices
-* ``LOW_SLAVE_ADDRESS[N]``: Array of low addresses for each slave
-* ``HIGH_SLAVE_ADDRESS[N]``: Array of high addresses for each slave
+DMA Integration
+---------------
 
-**Address Range Rules:**
+``ZenithSoC.sv`` instantiates two ports and ties port 1 requests, addresses,
+data, strobes and invalidation low. Replace these tie-offs with the DMA's
+native master signals and consume port 1 CTS, done, data and errors. The CPU
+bus-error interrupt uses only port 0 errors; the DMA should handle its own
+failures. Synthesis may remove the idle port until it is connected.
 
-* Ranges must not overlap
-* LOW_SLAVE_ADDRESS ≤ HIGH_SLAVE_ADDRESS for each slave
-* Addresses are inclusive on both ends
-* Gaps between ranges are allowed (decode error if accessed)
+This fabric reaches the existing peripheral, boot-memory and non-cacheable
+memory windows. See :doc:`memory_map` for their addresses. Cached DDR traffic
+uses a separate interconnect; this change does not add a coherent DMA path
+to DDR. A DMA that accesses cached memory will need a separate memory-side
+connection and an explicit coherency design.
 
+Slave Interface
+---------------
 
-Integration Guidelines
-----------------------
+A request is generated only when the selected slave is ready and not busy.
+Each accepted request must produce exactly one done indication; supply read
+data and error with read done, and write error with write done. The endpoint
+registers responses before returning them to the requester. Unselected
+slaves receive no request. Address/data values outside a request are not
+valid new transactions.
 
-Address Map Planning
-~~~~~~~~~~~~~~~~~~~~
+Limitations and Verification
+----------------------------
 
-Organize peripherals with aligned boundaries:
+No bursts, exclusive accesses, locked transfers or QoS are implemented.
+There is no response timeout or hardware cache snooping.
 
-.. code-block:: text
+Run the dedicated regression from the repository root:
 
-   UART       : 0x0000_4000 window
-   Timer      : 0x0000_6000 window
-   GPIO       : 0x0000_8000 window
-   SPI        : 0x0000_A000 window
-   Ethernet   : 0x0000_C000 window
-   PRNG/APU   : 0x0000_E000 / 0x0001_0000 windows
-   SD/Trace   : 0x0001_4400 / 0x0001_6400 windows
+.. code-block:: sh
 
-See :doc:`memory_map` for the complete map. The addresses are supplied by
-``soc_parameters``; the router does not use the old ``0x4000_0000`` example
-map shown in earlier versions of this page.
+   make -C tb/bus test
+   make -C tb/bus test MASTERS=1
+   make -C tb/bus test MASTERS=3
 
-Use power-of-2 sizes for easier decoding and future expansion.
-
-Slave Design Rules
-~~~~~~~~~~~~~~~~~~
-
-1. **Always respond**: Never leave a transaction hanging
-2. **Assert done signals**: Required for handshake completion
-3. **Manage ready signals**: Deassert when not ready for new transactions
-4. **Use busy correctly**: Assert during multi-cycle operations
-5. **Error reporting**: Use error signals for invalid accesses
-6. **Reset behavior**: Return to idle state on ``axi_ARESETN``
-
-
-Limitations
------------
-
-* Single master only (no arbitration)
-* No burst transfers (single beat transactions only)
-* No exclusive access support
-* No locked transfers
-* No Quality of Service (QoS) support
-* No pipelining (single outstanding transaction per channel)
-* 32-bit address and data bus only
-* AXI4-Lite subset (no full AXI4 features)
+It checks simultaneous masters and directions, byte strobes, stalled slaves,
+response ownership, address and slave errors, cancellation before and after
+acceptance, and reset recovery, with assertions enabled.
