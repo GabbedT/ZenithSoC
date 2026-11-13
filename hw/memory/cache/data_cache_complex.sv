@@ -323,6 +323,8 @@ module data_cache_complex #(
                 end
 
                 FLUSH_CHECK_META: begin
+                    flush_store_responses_NXT = '0;
+                    
                     /* Word zero and its metadata are available from
                      * FLUSH_READ_META.  A dirty line must remain valid until
                      * all of its data has reached DDR. */
@@ -344,12 +346,16 @@ module data_cache_complex #(
                 end
 
                 FLUSH_WRITEBACK: begin
-                    /* Store in DDR each line wrod */
+                    /* Early DDR responses can arrive before the last word is sent. */
+                    if (ddr_store_channel.done) begin
+                        flush_store_responses_NXT = flush_store_responses_CRT + 1'b1;
+                    end
+
+                    /* Store each cache-line word in DDR. */
                     flush_store_request = 1'b1;
                     flush_store_address = {flush_tag_CRT, flush_index_CRT, flush_word_CRT, 2'b0};
 
                     if (flush_word_CRT == BLOCK_WORDS - 1) begin
-                        flush_store_responses_NXT = '0;
                         flush_state_NXT = FLUSH_WAIT_STORE;
                     end else begin
                         flush_word_NXT = flush_word_CRT + 1'b1;

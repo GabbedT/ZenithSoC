@@ -134,17 +134,14 @@ module vga_pixel_sequencer #(
     logic [7:0] reservoir_insert_index;
 
 
-    assign extract_pixel = display_i & !flush_i &
-                           (reservoir_size >= PIXEL_WIDTH) & !full_i;
+    assign extract_pixel = display_i & !flush_i & (reservoir_size >= PIXEL_WIDTH) & !full_i;
 
-    assign load_reservoir = display_i & !flush_i & bundle_valid &
-                            (reservoir_size <= RESERVOIR_LOAD_LIMIT);
+    assign load_reservoir = display_i & !flush_i & bundle_valid & (reservoir_size <= RESERVOIR_LOAD_LIMIT);
 
     /* A synchronous FIFO read makes pixel_bundle valid one cycle after
      * read_bundle. Refill the staging word while consuming the current one
      * so the path remains pipelined after startup. */
-    assign read_bundle = display_i & !flush_i & !response_fifo_empty &
-                         (!bundle_valid | load_reservoir);
+    assign read_bundle = display_i & !flush_i & !response_fifo_empty & (!bundle_valid | load_reservoir);
 
         /*
          * A new 128-bit word is accepted when, after an optional pixel
@@ -215,8 +212,7 @@ module vga_pixel_sequencer #(
     /* Include the response FIFO, the staged bundle and complete 128-bit
      * portions of the reservoir. This is the data already available to the
      * scanout path, not requests that may still be delayed by DDR. */
-    assign buffered_packets_o = response_count + bundle_valid +
-                                (reservoir_size >> 7);
+    assign buffered_packets_o = response_count + bundle_valid + (reservoir_size >> 7);
 
 
 //====================================================================================

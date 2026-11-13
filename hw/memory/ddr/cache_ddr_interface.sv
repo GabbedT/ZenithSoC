@@ -163,12 +163,22 @@ module cache_ddr_interface #(
 //      DDR REQUEST ARBITER
 //====================================================================================
 
-    logic request_accept;
+    logic request_accept, write_pending, select_write;
 
-    /* Reads have priority over buffered writes. */
+    /* Keep a stalled write selected until DDR accepts it. */
+        always_ff @(posedge clk_i `ifdef ASYNC or negedge rst_n_i `endif) begin
+            if (!rst_n_i) begin
+                write_pending <= 1'b0;
+            end else begin
+                write_pending <= ddr_channel.trx_req & !ddr_channel.ready & select_write;
+            end
+        end
+
+    /* Reads have priority between transactions. FIFO heads hold the payload. */
+    assign select_write = load_empty | write_pending;
     assign ddr_channel.trx_req = !load_empty | !store_empty;
-    assign ddr_channel.trx_type = load_empty ? WRITE : READ;
-    assign ddr_channel.trx_addr = load_empty ? store_read_packet.address : load_read_address;
+    assign ddr_channel.trx_type = select_write ? WRITE : READ;
+    assign ddr_channel.trx_addr = select_write ? store_read_packet.address : load_read_address;
     assign ddr_channel.wdata = store_read_packet.data;
     assign ddr_channel.wstrobe = store_read_packet.strobe;
 
@@ -269,8 +279,8 @@ module cache_ddr_interface #(
     assert property (@(posedge clk_i)
         disable iff (!rst_n_i)
         ddr_channel.trx_req & !ddr_channel.ready |=>
-        $stable({ddr_channel.trx_type, ddr_channel.trx_addr,
-                 ddr_channel.wdata, ddr_channel.wstrobe}))
+        ddr_channel.trx_req & $stable({ddr_channel.trx_type, ddr_channel.trx_addr}) &
+        (!ddr_channel.trx_type | $stable({ddr_channel.wdata, ddr_channel.wstrobe})))
         else $error("Cache DDR request changed while stalled");
 
 `endif
