@@ -27,15 +27,17 @@ The project will be developed using an incremental approach, structured into fou
 
 * Verify again every block extensively with SW driven tests thanks to Virtual Platform ✅
 
-* Trace Unit design and verification
+* Trace Unit design and verification ✅
+
+* Add commands to verilator testbench to access internal nodes
 
 * C extension verification ✅
 * Zfinx extension verification ✅
 * CPU level test interrupts verification ✅
 * SoC level interrupt verification ✅
-* WFI instruction with verification
-* Exception verification
-* Privilege level verification
+* WFI instruction with verification ✅
+* Exception verification ✅
+* Privilege level verification ✅
 
 
 ### Benchmark & Performance
@@ -58,7 +60,7 @@ The project will be developed using an incremental approach, structured into fou
 ### Design
 
 * Add FENCE.I
-* Add fused FPU instructions
+* Add into cache to ddr interface a MMIO region to access DDR directly without passing through the cache
 
 * Add VGA ✅
 * Modify ddr interface to accomodate 2 masters ✅
