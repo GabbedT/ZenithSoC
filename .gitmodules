@@ -7,3 +7,6 @@
 [submodule "sw/benchmark/Embench-IoT/embench-iot"]
 	path = sw/benchmark/Embench-IoT/embench-iot
 	url = https://github.com/embench/embench-iot.git
+[submodule "hw/gpu/PrismaGPU"]
+	path = hw/gpu/PrismaGPU
+	url = https://github.com/GabbedT/PrismaGPU.git
