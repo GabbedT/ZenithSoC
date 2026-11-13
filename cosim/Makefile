@@ -242,10 +242,10 @@ test:
 .PHONY: fpu-test
 fpu-test:
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) --top-module fpu_test_top \
-		-Wno-fatal -DFPU -Mdir obj_fpu_test -F rtl/fpu_test.f \
+		-Wno-fatal -DFPU -Mdir out/fpu_test -F rtl/fpu_test.f \
 		-CFLAGS "-std=c++20 -I$(SPIKE_INC)/softfloat" \
-		-LDFLAGS "$(SPIKE_LIB)/libsoftfloat.a" sim/tests/fpu_test.cpp
-	./obj_fpu_test/Vfpu_test_top
+		-LDFLAGS "$(SPIKE_LIB)/libsoftfloat.a" $(abspath sim/tests/fpu_test.cpp)
+	./out/fpu_test/Vfpu_test_top
 
 # Layer B: annotate Verilator structural coverage. Requires a COVERAGE=1 build
 # followed by a run (which writes coverage.dat in the run cwd).
