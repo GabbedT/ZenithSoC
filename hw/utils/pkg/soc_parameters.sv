@@ -249,6 +249,17 @@ package soc_parameters;
 
 
 //====================================================================================
+//      DMA PARAMETERS
+//====================================================================================
+
+    localparam DMA_DEVICE_NUMBER = 1;
+    localparam DMA_DEVICE_SPACE = 8;
+    /* Reserve a complete 32-byte aligned register window. */
+    localparam DMA_BASE_ADDRESS = VGA_BASE_ADDRESS + 2**13;
+    localparam DMA_END_ADDRESS = DMA_BASE_ADDRESS + (DMA_DEVICE_SPACE * 4) - 1;
+
+
+//====================================================================================
 //      MMIO PARAMETERS
 //====================================================================================
 
@@ -281,7 +292,8 @@ package soc_parameters;
                                  NC_MEMORY_NUMBER + 
                                  SD_DEVICE_NUMBER +
                                  TRACE_UNIT_DEVICE_NUMBER +
-                                 VGA_DEVICE_NUMBER;
+                                 VGA_DEVICE_NUMBER +
+                                 DMA_DEVICE_NUMBER;
 
 
     /* To add more than 1 device, increase the parameter and add the device address into 
@@ -314,7 +326,9 @@ package soc_parameters;
 
         TRACE_UNIT_BASE_ADDRESS,
 
-        VGA_BASE_ADDRESS
+        VGA_BASE_ADDRESS,
+
+        DMA_BASE_ADDRESS
     };
 
     localparam int HIGH_SLAVE_ADDRESS [NETWORK_DEVICES] = '{
@@ -340,7 +354,9 @@ package soc_parameters;
 
         TRACE_UNIT_END_ADDRESS,
 
-        VGA_END_ADDRESS
+        VGA_END_ADDRESS,
+
+        DMA_END_ADDRESS
     };
 
 endpackage : soc_parameters
