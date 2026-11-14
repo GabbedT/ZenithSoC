@@ -34,3 +34,6 @@
 
 /* VGA base address */
 #define VGA_BASE (TRACE_UNIT_BASE + DEVICE_INTERLEAVE)
+
+/* DMA base address */
+#define DMA_BASE (VGA_BASE + DEVICE_INTERLEAVE)
