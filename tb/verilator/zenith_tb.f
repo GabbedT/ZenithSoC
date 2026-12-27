@@ -5,6 +5,7 @@
 ../../hw/utils/pkg/apu_pkg.sv
 ../../hw/utils/pkg/axi_interface_pkg.sv
 ../../hw/utils/pkg/cache_pkg.sv
+../../hw/utils/pkg/dma_pkg.sv
 ../../hw/utils/pkg/ethernet_pkg.sv
 ../../hw/utils/pkg/sd_pkg.sv
 ../../hw/utils/pkg/soc_parameters.sv
@@ -32,6 +33,8 @@
 ../../hw/cpu/interrupt_controller.sv
 
 -F ../../hw/bus/_bus.f
+
+-F ../../hw/dma/_dma.f
 
 -F ../../hw/io/ethernet/_ethernet.f
 -F ../../hw/io/sd/_sd.f

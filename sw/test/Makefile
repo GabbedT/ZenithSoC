@@ -6,6 +6,7 @@
 # ======================================================================
 
 SHELL := /bin/bash
+.DEFAULT_GOAL := all
 
 TEST ?= io_direct_interrupt
 TRACE ?= 0

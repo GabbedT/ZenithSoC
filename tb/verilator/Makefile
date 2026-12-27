@@ -17,6 +17,7 @@
 #   BOOT=path.elf       optional boot-stub ELF loaded into the ROM
 #   SD=path.bin|hex     optional image loaded into the simulated SD card
 #   SD_BLOCK=N          first SD block used for the image (default 0x2000)
+#   PRELOAD_DDR=1       preload the ELF while SD supplies application data
 #   WAVE=1              dump out/zenith.fst                       (default 0)
 #   TRACE=1             print the per-instruction trace           (default 1)
 #   VGA=1               open a live VGA window                    (default 0)
@@ -50,6 +51,7 @@ DDR        ?=
 BOOT       ?=
 SD         ?=
 SD_BLOCK   ?= 0x2000
+PRELOAD_DDR ?= 0
 WAVE       ?= 0
 TRACE      ?= 1
 TRACE_START ?= 0
@@ -113,6 +115,7 @@ run: build
 		$(if $(DDR),+firmware=$(DDR),) \
 		$(if $(BOOT),+boot=$(BOOT),) \
 		$(if $(SD),+sd=$(SD) +sd_block=$(SD_BLOCK),) \
+		$(if $(filter 1,$(PRELOAD_DDR)),+preload_ddr,) \
 		$(if $(filter 1,$(WAVE)),+wave,) \
 		$(if $(filter 0,$(TRACE)),+notrace,) \
 		$(if $(filter 1,$(VGA)),+vga +vga_scale=$(VGA_SCALE),) \

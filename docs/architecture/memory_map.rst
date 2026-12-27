@@ -73,6 +73,12 @@ Peripheral windows
    * - Trace unit
      - ``0x0001_6400``
      - ``0x0001_640C``
+   * - VGA
+     - ``0x0001_8400``
+     - ``0x0001_8550``
+   * - DMA
+     - ``0x0001_A400``
+     - ``0x0001_A41F``
 
 
 Register references
@@ -87,6 +93,7 @@ register enumerations are kept in the shared packages:
 * ``hw/utils/pkg/ethernet_pkg.sv``
 * ``hw/utils/pkg/apu_pkg.sv``
 * ``hw/utils/pkg/trace_unit_pkg.sv``
+* ``hw/utils/pkg/dma_pkg.sv``
 
 Interrupt vectors
 -----------------

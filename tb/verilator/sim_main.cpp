@@ -638,9 +638,13 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, signal_handler);
 
     std::string fw_path, boot_path, sd_path;
+    std::string framebuffer_dump;
+    uint32_t framebuffer_base = 0;
+    uint32_t framebuffer_bytes = 0;
     uint32_t sd_block = 0x2000;
     bool enable_wave  = false;
     bool enable_print = true;
+    bool preload_ddr = false;
     bool enable_vga = false;
     bool live_vga = false;
     std::string vga_dump_path;
@@ -663,6 +667,16 @@ int main(int argc, char** argv) {
             enable_wave = true;
         else if (a == "+notrace")
             enable_print = false;
+        else if (a == "+preload_ddr") {
+            preload_ddr = true;
+        }
+        else if (a.rfind("+framebuffer_dump=", 0) == 0) {
+            framebuffer_dump = a.substr(18);
+        } else if (a.rfind("+framebuffer_base=", 0) == 0) {
+            framebuffer_base = std::stoul(a.substr(18), nullptr, 0);
+        } else if (a.rfind("+framebuffer_bytes=", 0) == 0) {
+            framebuffer_bytes = std::stoul(a.substr(19), nullptr, 0);
+        }
         else if (a == "+vga") {
             enable_vga = true;
             live_vga = true;
@@ -717,11 +731,10 @@ int main(int argc, char** argv) {
         return 4;
     }
 
-    // In SD-boot mode the application ELF is metadata only (entry/tohost and
-    // disassembly). Leaving DDR untouched ensures the bootloader really copies
-    // the application from the card before executing it.
-    if (sd_path.empty() && !fw_path.empty())
+    // SD boot loads the application; explicit preload leaves SD for data.
+    if ((sd_path.empty() || preload_ddr) && !fw_path.empty()) {
         g_sim->preload_image(img);
+    }
     g_sim->set_tohost(img.tohost);
 
     ElfImage boot;
@@ -750,8 +763,26 @@ int main(int argc, char** argv) {
     svSetScope(g_sim->scope());
     zenith_perf_dump();
 
-    if (!sd_path.empty() && !fw_path.empty())
+    if (!framebuffer_dump.empty()) {
+        if (uint64_t(framebuffer_base) + framebuffer_bytes > 128u * 1024u * 1024u) {
+            std::cerr << "[ZTB] framebuffer dump exceeds DDR\n";
+            rc = 2;
+        } else {
+            std::ofstream output(framebuffer_dump, std::ios::binary);
+            for (uint32_t byte = 0; byte < framebuffer_bytes; ++byte) {
+                const uint32_t word = zenith_ddr_peek_word((framebuffer_base + byte) & ~3u);
+                output.put(char(word >> (8 * ((framebuffer_base + byte) & 3))));
+            }
+            if (!output) {
+                std::cerr << "[ZTB] framebuffer dump failed\n";
+                rc = 2;
+            }
+        }
+    }
+
+    if (!sd_path.empty() && !fw_path.empty() && !preload_ddr) {
         g_sim->verify_ddr_image(img);
+    }
 
     delete g_sim;
     g_sim = nullptr;

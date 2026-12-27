@@ -7,7 +7,7 @@ The project will be developed using an incremental approach, structured into fou
 * Implement successfully in FPGA ✅
 * Run real benchmark on it ✅
 * Run Fractal with VGA output ✅
-* Run DOOM?
+* Run DOOM? ✅
 
 ### Project Structure
 
@@ -64,8 +64,8 @@ The project will be developed using an incremental approach, structured into fou
 
 * Add VGA ✅
 * Modify ddr interface to accomodate 2 masters ✅
-* Re-analyze and upgrade AXI bus
+* Re-analyze and upgrade AXI bus ✅
 * Add external slave port for AXI bus
 * Add external interrupts
 * I2C design and verification
-* GPU design
+* GPU design ✅

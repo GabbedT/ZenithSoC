@@ -1,5 +1,6 @@
 #include "../../lib/Serial_IO.h"
 #include "../../lib/driver/VGA.h"
+#include "../../lib/FrameBenchmark.h"
 
 #include <stdint.h>
 
@@ -12,7 +13,7 @@
 #endif
 
 void render_cube(uint16_t* frame, uint8_t angle);
-void render_fractal(uint16_t* frame, uint32_t frame_number);
+bool render_fractal(uint16_t* frame, uint32_t frame_number, uint32_t* wait_cycles);
 
 namespace {
 
@@ -47,12 +48,14 @@ constexpr bool FRACTAL_DEMO = true;
 constexpr bool FRACTAL_DEMO = false;
 #endif
 
-void render_demo(uint16_t* frame, uint32_t frame_number) {
+bool render_demo(uint16_t* frame, uint32_t frame_number, uint32_t* wait_cycles) {
     if (FRACTAL_DEMO) {
-        render_fractal(frame, frame_number);
+        return render_fractal(frame, frame_number, wait_cycles);
     } else {
         render_cube(frame,
                     static_cast<uint8_t>((frame_number * ANGLE_STEP) & 63));
+        *wait_cycles = 0;
+        return true;
     }
 }
 
@@ -111,8 +114,14 @@ extern "C" int main() {
     VGA vga;
     VGA::error_e error = VGA::NO_ERROR;
 
-    render_demo(FRAME0, 0);
+    uint32_t dma_wait_cycles = 0;
+    if (!render_demo(FRAME0, 0, &dma_wait_cycles)) {
+        tohost = 7;
+        return 3;
+    }
+#if !FRAME_DMA
     publish_framebuffer();
+#endif
 
     vga.enableSprite(false)
        .setResolution(VGA_RESOLUTION)
@@ -134,9 +143,26 @@ extern "C" int main() {
     uint32_t frame = 0;
 
     while (true) {
-        render_demo(back, frame + 1);
+#if FRAME_BENCHMARK
+        const uint32_t frame_start = frameCycles();
+#endif
+        if (!render_demo(back, frame + 1, &dma_wait_cycles)) {
+            tohost = 7;
+            return 3;
+        }
+#if !FRAME_DMA
         publish_framebuffer();
+#endif
+#if FRAME_BENCHMARK
+        const uint32_t frame_ready = frameCycles();
+#endif
         swap_framebuffer_at_boundary(vga, back_offset, FRAME_BYTES, &error);
+#if FRAME_BENCHMARK
+        const uint32_t frame_displayed = frameCycles();
+        Serial_IO::printf("[FBENCH] vga frame=%u prepare=%u display_wait=%u hash=%x dma_wait=%u\n",
+                          frame + 1, frame_ready - frame_start,
+                          frame_displayed - frame_ready, frameChecksum(back, FRAME_PIXELS), dma_wait_cycles);
+#endif
         if (error != VGA::NO_ERROR) {
             Serial_IO::printf("[VGA] buffer swap failed: %d\n", error);
             tohost = 5;

@@ -30,6 +30,8 @@ LIBGCC := $(shell $(CC) $(ARCH) -print-libgcc-file-name)
 DEMO_FRAMES ?= 0
 RESOLUTION ?= 320x240
 VGA_DEMO ?= cube
+FRAME_BENCHMARK ?= 0
+FRAME_DMA ?= 0
 SD_BLOCK ?= 0x2000
 
 ifneq ($(filter cube fractal,$(VGA_DEMO)),$(VGA_DEMO))
@@ -52,7 +54,16 @@ endif
 
 # Configuration-specific objects ensure changing the resolution or finite-run
 # count cannot silently reuse an object compiled with different defines.
-OBJ := $(OUT)/obj_$(subst x,_,$(RESOLUTION))_$(VGA_DEMO)_f$(DEMO_FRAMES)
+OBJ := $(OUT)/obj_$(subst x,_,$(RESOLUTION))_$(VGA_DEMO)_f$(DEMO_FRAMES)_b$(FRAME_BENCHMARK)
+OBJ := $(OBJ)_dma$(FRAME_DMA)
+
+ifeq ($(FRAME_DMA),1)
+ifneq ($(VGA_DEMO),fractal)
+$(error FRAME_DMA=1 requires VGA_DEMO=fractal)
+endif
+endif
+
+COMMON_FLAGS += -DFRAME_DMA=$(FRAME_DMA) -DFRAME_BENCHMARK=$(FRAME_BENCHMARK)
 
 APP_ELF := $(OUT)/vga_$(VGA_DEMO).elf
 APP_BIN := $(OUT)/program.bin
@@ -69,6 +80,10 @@ APP_OBJS := \
     $(OBJ)/runtime.o \
     $(OBJ)/serial_io.o \
     $(OBJ)/vga_driver.o
+
+ifeq ($(FRAME_DMA),1)
+APP_OBJS += $(OBJ)/dma_driver.o $(OBJ)/dma_framebuffer.o
+endif
 
 BOOTLOADER_SOURCES := \
     $(BOOTLOADER_DIR)/Makefile \
@@ -104,15 +119,15 @@ all: $(BOOT_HEX) $(APP_BIN) $(SD_HEX)
 $(OBJ)/app_start.o: app_start.S | $(OBJ)
 	$(AS) $(ARCH) $< -o $@
 
-$(OBJ)/vga.o: vga.cpp | $(OBJ)
+$(OBJ)/vga.o: vga.cpp $(LIB_DIR)/FrameBenchmark.h | $(OBJ)
 	$(CXX) $(COMMON_FLAGS) $(DEMO_FLAGS) -DDEMO_FRAMES=$(DEMO_FRAMES) \
-		-DVGA_HIGH_RES=$(VGA_HIGH_RES) -c $< -o $@
+		-DVGA_HIGH_RES=$(VGA_HIGH_RES) -DFRAME_BENCHMARK=$(FRAME_BENCHMARK) -c $< -o $@
 
 $(OBJ)/cube.o: cube.cpp | $(OBJ)
 	$(CXX) $(COMMON_FLAGS) \
 		-DVGA_HIGH_RES=$(VGA_HIGH_RES) -c $< -o $@
 
-$(OBJ)/fractal.o: fractal.cpp | $(OBJ)
+$(OBJ)/fractal.o: fractal.cpp $(LIB_DIR)/FrameBenchmark.h $(LIB_DIR)/driver/DMAFrameBuffer.h | $(OBJ)
 	$(CXX) $(COMMON_FLAGS) \
 		-DVGA_HIGH_RES=$(VGA_HIGH_RES) -c $< -o $@
 
@@ -123,6 +138,12 @@ $(OBJ)/serial_io.o: $(SRC_DIR)/Serial_IO.cpp | $(OBJ)
 	$(CXX) $(COMMON_FLAGS) -c $< -o $@
 
 $(OBJ)/vga_driver.o: $(SRC_DIR)/VGA.cpp | $(OBJ)
+	$(CXX) $(COMMON_FLAGS) -c $< -o $@
+
+$(OBJ)/dma_driver.o: $(SRC_DIR)/DMA.cpp $(LIB_DIR)/driver/DMA.h | $(OBJ)
+	$(CXX) $(COMMON_FLAGS) -c $< -o $@
+
+$(OBJ)/dma_framebuffer.o: $(SRC_DIR)/DMAFrameBuffer.cpp $(LIB_DIR)/driver/DMAFrameBuffer.h $(LIB_DIR)/driver/DMA.h $(LIB_DIR)/FrameBenchmark.h | $(OBJ)
 	$(CXX) $(COMMON_FLAGS) -c $< -o $@
 
 $(APP_ELF): $(APP_OBJS) app.ld FORCE | $(OUT)

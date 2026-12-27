@@ -32,6 +32,7 @@ make run \
 | `BOOT=path.elf` | optional boot-stub ELF (loaded into ROM `0x0`) | – |
 | `SD=path.bin\|hex` | SD contents loaded at `SD_BLOCK`; `.hex` is byte-oriented | – |
 | `SD_BLOCK=N` | first block for the SD image | `0x2000` |
+| `PRELOAD_DDR=1` | preload the ELF while SD supplies application data, such as DOOM's WAD | `0` |
 | `WAVE=1` | dump `out/zenith.fst` | `0` |
 | `TRACE=0` | disable the per-instruction trace | trace on |
 | `TRACE_START=N` | start the instruction trace after cycle N | `0` |
@@ -45,6 +46,17 @@ Other targets: `make build`, `make wave` (open the latest FST in GTKWave),
 `make info`, `make clean`.
 
 ## Live VGA receiver
+
+Framebuffer DMA measurements can run directly from the repository root:
+
+```sh
+python3 tools/benchmark_dma_framebuffer.py --output build/frame_dma_reproduce
+```
+
+The harness also accepts `+framebuffer_dump=frame.rgb444`,
+`+framebuffer_base=0x1000000` and `+framebuffer_bytes=153600` to save physical
+DDR contents after the run. The base is DDR-relative. This does not read
+through CPU caches or change simulated cycle counts.
 
 The C++ harness includes a monitor for the actual top-level VGA pins. It
 recovers the 25 MHz pixel cadence from the 100 MHz simulation clock, locks to
