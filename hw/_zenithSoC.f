@@ -5,6 +5,7 @@ cpu/ApogeoRV/hw/inc/headers/apogeo_memory_map.svh
 utils/pkg/apu_pkg.sv
 utils/pkg/axi_interface_pkg.sv
 utils/pkg/cache_pkg.sv
+utils/pkg/dma_pkg.sv
 utils/pkg/ethernet_pkg.sv
 utils/pkg/sd_pkg.sv
 utils/pkg/soc_parameters.sv
@@ -32,6 +33,8 @@ memory/on_chip_memory.sv
 -F apu/_apu.f
 
 -F bus/_bus.f
+
+-F dma/_dma.f
 
 -F io/ethernet/_ethernet.f
 -F io/sd/_sd.f

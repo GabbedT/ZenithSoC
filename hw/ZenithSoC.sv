@@ -313,13 +313,18 @@ module ZenithSoC #(
 
     logic store_pending, load_pending;
 
-    /* Port 0 is the CPU. Port 1 is reserved for the future DMA; replace its
-     * zero request/payload tie-offs when the DMA is instantiated. */
+    logic dma_write_request, dma_read_request;
+    logic [31:0] dma_write_address, dma_write_data, dma_read_address;
+    logic [3:0] dma_write_strobe;
+
+    /* Port 0 is the CPU. Port 1 is the DMA. */
     axi_network #(
         .AXI_SLAVE_NUMBER(NETWORK_DEVICES),
         .LOW_SLAVE_ADDRESS(LOW_SLAVE_ADDRESS),
         .HIGH_SLAVE_ADDRESS(HIGH_SLAVE_ADDRESS),
-        .AXI_MASTER_NUMBER(2)
+        .AXI_MASTER_NUMBER(2),
+        .PIPELINED_READ_MASTERS(2'b10),
+        .PIPELINED_READ_SLAVES(NETWORK_DEVICES'(1) << _NC_MEM_)
     ) interconnection (
         .axi_ACLK    ( sys_clk   ),
         .axi_ARESETN ( reset_n ),
@@ -327,19 +332,19 @@ module ZenithSoC #(
         .axi_write_error_o ( write_bus_error ),
         .axi_read_error_o  ( read_bus_error  ),
 
-        .write_start_i   ( {1'b0, io_store_channel.request | store_pending} ),
-        .write_address_i ( {32'b0, store_pending ? pending_write_address : io_store_channel.address} ),
-        .write_data_i    ( {32'b0, store_pending ? pending_write_data : io_store_channel.data} ),
-        .write_strobe_i  ( {4'b0, store_pending ? pending_write_strobe : master_write_strobe} ),
-        .write_done_o    ( master_write_done ),
-        .write_cts_o     ( write_cts ),
+        .write_start_i   ( {dma_write_request, io_store_channel.request | store_pending}                         ),
+        .write_address_i ( {dma_write_address, store_pending ? pending_write_address : io_store_channel.address} ),
+        .write_data_i    ( {dma_write_data, store_pending ? pending_write_data : io_store_channel.data}          ),
+        .write_strobe_i  ( {dma_write_strobe, store_pending ? pending_write_strobe : master_write_strobe}        ),
+        .write_done_o    ( master_write_done                                                                     ),
+        .write_cts_o     ( write_cts                                                                             ),
 
-        .read_start_i   ( {1'b0, io_load_channel.request | load_pending} ),
-        .read_invalid_i ( {1'b0, io_load_channel.invalidate} ),
-        .read_address_i ( {32'b0, load_pending ? pending_read_address : io_load_channel.address} ),
-        .read_data_o    ( master_read_data ),
-        .read_done_o    ( master_read_done ),
-        .read_cts_o     ( read_cts ),
+        .read_start_i   ( {dma_read_request, io_load_channel.request | load_pending}                        ),
+        .read_invalid_i ( {1'b0, io_load_channel.invalidate}                                                ),
+        .read_address_i ( {dma_read_address, load_pending ? pending_read_address : io_load_channel.address} ),
+        .read_data_o    ( master_read_data                                                                  ),
+        .read_done_o    ( master_read_done                                                                  ),
+        .read_cts_o     ( read_cts                                                                          ),
 
         .write_error_i   ( write_error   ),
         .write_done_i    ( write_done    ),
@@ -960,7 +965,7 @@ module ZenithSoC #(
     logic [31:0] on_chip_ram [NC_MEMORY_SIZE / 4];
 
         always_ff @(posedge sys_clk) begin
-            if (write_request[_NC_MEM_] & write_strobe[_NC_MEM_]) begin
+            if (write_request[_NC_MEM_] & (|write_strobe[_NC_MEM_])) begin
                 for (int k = 0; k < 4; ++k) begin
                     if (write_strobe[_NC_MEM_][k]) begin
                         on_chip_ram[write_address[_NC_MEM_][$clog2(NC_MEMORY_SIZE) - 1:2]][k*8 +: 8] <= write_data[_NC_MEM_][k*8 +: 8];
@@ -1150,6 +1155,56 @@ module ZenithSoC #(
 
 
 //====================================================================================
+//      DMA
+//====================================================================================
+
+    localparam _DMA_ = _VGA_ + VGA_DEVICE_NUMBER;
+
+    
+    dev2ddr_interface dma_ddr_channel();
+
+    dma dma_controller (
+        .clk_i   ( sys_clk ),
+        .rst_n_i ( reset_n ),
+
+        .write_i         ( write_request[_DMA_]       ),
+        .write_address_i ( write_address[_DMA_][4:2]  ),
+        .write_data_i    ( write_data[_DMA_]          ),
+        .write_strobe_i  ( write_strobe[_DMA_]        ),
+        .write_error_o   ( write_error[_DMA_]         ),
+        .write_done_o    ( write_done[_DMA_]          ),
+
+        .read_i         ( read_request[_DMA_]      ),
+        .read_address_i ( read_address[_DMA_][4:2] ),
+        .read_data_o    ( read_data[_DMA_]         ),
+        .read_error_o   ( read_error[_DMA_]        ),
+        .read_done_o    ( read_done[_DMA_]         ),
+
+        .axi_write_request_o ( dma_write_request       ),
+        .axi_write_address_o ( dma_write_address       ),
+        .axi_write_data_o    ( dma_write_data          ),
+        .axi_write_strobe_o  ( dma_write_strobe        ),
+        .axi_write_ready_i   ( write_cts[1]            ),
+        .axi_write_done_i    ( master_write_done[1]    ),
+        .axi_write_error_i   ( write_bus_error[1]      ),
+
+        .axi_read_request_o ( dma_read_request      ),
+        .axi_read_address_o ( dma_read_address      ),
+        .axi_read_ready_i   ( read_cts[1]           ),
+        .axi_read_done_i    ( master_read_done[1]   ),
+        .axi_read_error_i   ( read_bus_error[1]     ),
+        .axi_read_data_i    ( master_read_data[1]   ),
+
+        .ddr_channel ( dma_ddr_channel )
+    );
+
+    assign write_busy[_DMA_] = 1'b0;
+    assign write_ready[_DMA_] = 1'b1;
+    assign read_busy[_DMA_] = 1'b0;
+    assign read_ready[_DMA_] = 1'b1;
+
+
+//====================================================================================
 //      CACHE TO DDR INTERFACE
 //====================================================================================
 
@@ -1188,6 +1243,7 @@ module ZenithSoC #(
 
         .cache_channel  ( cache_ddr_channel  ),
         .vga_channel    ( vga_ddr_channel    ),
+        .dma_channel    ( dma_ddr_channel    ),
         .memory_channel ( memory_ddr_channel ),
 
         .vga_urgent_i ( vga_ddr_urgent )
