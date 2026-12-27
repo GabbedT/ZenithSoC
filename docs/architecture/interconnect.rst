@@ -5,7 +5,7 @@ Overview
 --------
 
 The peripheral interconnect has two master ports by default: CPU at index 0
-and a reserved DMA port at index 1. ``AXI_MASTER_NUMBER`` can also select a
+and the DMA at index 1. ``AXI_MASTER_NUMBER`` can also select a
 single master or a larger number. Slave address ranges remain configurable.
 Read and write arbitration are independent, so a read and a write can proceed
 concurrently, including transactions from different masters.
@@ -18,27 +18,33 @@ AXI masters with independently arriving AW and W channels.
 Architecture
 ------------
 
-* ``axi_master`` buffers one request per direction for each master.
-* ``axi_arbiter`` selects requesters in round-robin order, independently for
-  reads and writes. It holds its grant until completion or cancellation of
-  an unissued read.
-* ``axi_router`` decodes the selected address, drives only the matching slave,
-  and retains the response destination until completion.
-* ``axi_slave`` translates bus handshakes to peripheral request/done signals.
+* ``axi_master`` retains each accepted native payload. Writes and CPU reads
+  allow one outstanding request; selected read masters use credit tracking.
+* Each slave has independent read and write round-robin arbiters. Write
+  ownership lasts through the response; read arbitration releases on address
+  acceptance and a response-owner queue tracks accepted requests.
+* ``axi_router`` decodes each master's address before arbitration. It keeps
+  responses ordered per master, including unmapped-address errors. A master
+  changing read targets waits for its previous target's responses to drain.
+* ``axi_slave`` adapts request/done signals and retains read addresses for
+  peripherals that decode them at response completion.
 
-There is one outstanding transaction per direction across the fabric, plus
-one buffered request per direction at each waiting master. Even accesses to
-different slaves share their direction's arbiter. A slow slave blocks that
-direction until it responds; arbitration does not impose a timeout. With
-responsive slaves, a continuously pending master is served after at most
-``AXI_MASTER_NUMBER - 1`` other transactions.
+Different slaves proceed concurrently in either direction. A slow slave blocks
+only requests to that slave. Each slave allows one outstanding write and, by
+default, one outstanding read. Arbitration does not impose a timeout. With
+responsive slaves, a continuously pending master receives an address grant
+after at most ``AXI_MASTER_NUMBER - 1`` other eligible address grants.
 
-An uncontended request reaches the slave in the cycle after master input
-acceptance. Arbitration adds no register stage to that path. Masters can
-submit the next transaction on the cycle of the previous completion.
-The fabric does not pipeline multiple outstanding transactions in one
-direction; throughput is limited by slave response latency. CPU private
-region accesses already wait for their responses.
+``PIPELINED_READ_MASTERS`` and ``PIPELINED_READ_SLAVES`` are endpoint bitmaps,
+defaulting to zero. Selected endpoints allow ``READ_DEPTH`` outstanding reads
+(default four). ZenithSoC enables DMA master 1 and NCMEM slave 8. NCMEM accepts
+one read per clock. Other IO peripherals retain serialized reads. Pipelined
+slaves must complete requests in acceptance order; the bus has no transaction
+IDs. Response storage and credits prevent overflow under AXI response stalls.
+
+An uncontended request reaches its slave in the cycle after native acceptance.
+Arbitration adds no register stage. CPU read cancellation and native interface
+latency remain unchanged.
 
 Master Interface
 ----------------
@@ -67,7 +73,7 @@ signals have shape ``[AXI_MASTER_NUMBER-1:0]``.
 Read Cancellation
 ~~~~~~~~~~~~~~~~~
 
-``read_invalid_i[m]`` cancels only that master's read. Invalidation wins over
+``read_invalid_i[m]`` cancels that master's outstanding reads. Invalidation wins over
 new input acceptance and suppresses completion in the same cycle.
 
 Before a slave accepts the address, cancellation removes the request without
@@ -90,7 +96,9 @@ Configuration
        .AXI_SLAVE_NUMBER   ( NETWORK_DEVICES    ),
        .LOW_SLAVE_ADDRESS  ( LOW_SLAVE_ADDRESS  ),
        .HIGH_SLAVE_ADDRESS ( HIGH_SLAVE_ADDRESS ),
-       .AXI_MASTER_NUMBER  ( 2                  )
+       .AXI_MASTER_NUMBER  ( 2                  ),
+       .PIPELINED_READ_MASTERS ( 2'b10 ),
+       .PIPELINED_READ_SLAVES  ( NETWORK_DEVICES'(1) << _NC_MEM_ )
    ) interconnection (
        // Master arrays: [0] CPU, [1] DMA.
        // Slave arrays retain their existing indices.
@@ -105,17 +113,23 @@ must follow the start/CTS handshake.
 DMA Integration
 ---------------
 
-``ZenithSoC.sv`` instantiates two ports and ties port 1 requests, addresses,
-data, strobes and invalidation low. Replace these tie-offs with the DMA's
-native master signals and consume port 1 CTS, done, data and errors. The CPU
-bus-error interrupt uses only port 0 errors; the DMA should handle its own
-failures. Synthesis may remove the idle port until it is connected.
+``ZenithSoC.sv`` connects the DMA's native master signals to port 1, including
+CTS, completion, read data and errors. DMA read invalidation is tied low.
+The CPU bus-error interrupt uses only port 0 errors; DMA failures are recorded
+in its polled status register at ``0x0001_A414``.
 
 This fabric reaches the existing peripheral, boot-memory and non-cacheable
 memory windows. See :doc:`memory_map` for their addresses. Cached DDR traffic
-uses a separate interconnect; this change does not add a coherent DMA path
-to DDR. A DMA that accesses cached memory will need a separate memory-side
-connection and an explicit coherency design.
+uses a separate interconnect. The DMA also connects directly to the DDR
+arbiter, below VGA and cache traffic in priority. The DDR endpoints retain
+and pack 128-bit blocks; AXI transfers remain 32-bit. DMA prefetches up to four
+NCMEM elements within the current destination DDR packet, with an internal
+response queue. Other IO sources and IO destinations use serialized DMA reads.
+On an error, accepted reads drain before the job finishes. A full packet waits for
+its write completion, and transfer status completes after the final write.
+There is no hardware cache snooping: software must flush/invalidate shared
+cache lines and transfer exclusive buffer ownership around DMA operations.
+See ``hw/dma/README.md`` for registers and the cache-maintenance contract.
 
 Slave Interface
 ---------------
@@ -140,7 +154,14 @@ Run the dedicated regression from the repository root:
    make -C tb/bus test
    make -C tb/bus test MASTERS=1
    make -C tb/bus test MASTERS=3
+   make -C tb/bus pipeline
 
-It checks simultaneous masters and directions, byte strobes, stalled slaves,
+It checks simultaneous slaves and directions, byte strobes, stalled slaves,
 response ownership, address and slave errors, cancellation before and after
 acceptance, and reset recovery, with assertions enabled.
+
+The pipeline regression also checks one-read-per-clock throughput, four-read
+credits, ordered data/errors across target changes, response backpressure,
+full-queue replacement, cancellation and reset. The DMA regression covers
+pipelined byte/halfword/word transfers, packet boundaries and draining
+speculative RAM reads after errors.
