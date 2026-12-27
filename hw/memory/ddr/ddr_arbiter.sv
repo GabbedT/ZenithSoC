@@ -11,14 +11,16 @@ module ddr_arbiter #(
 
     dev2ddr_interface.slave cache_channel,
     dev2ddr_interface.slave vga_channel,
+    dev2ddr_interface.slave dma_channel,
 
     dev2ddr_interface.master memory_channel,
 
     input logic vga_urgent_i
 );
 
-    localparam logic CACHE = 1'b0;
-    localparam logic VGA = 1'b1;
+    localparam logic [1:0] CACHE = 2'd0;
+    localparam logic [1:0] VGA   = 2'd1;
+    localparam logic [1:0] DMA   = 2'd2;
 
     typedef struct packed {
         logic operation;
@@ -95,6 +97,7 @@ module ddr_arbiter #(
 //====================================================================================
 
     logic select_vga, request_accept;
+    logic [1:0] selected_owner;
     logic read_owner_full, write_owner_full;
     logic [$clog2(VGA_MAX_CONSECUTIVE + 1) - 1:0] vga_consecutive;
     request_packet_t selected_packet;
@@ -112,29 +115,53 @@ module ddr_arbiter #(
         end
     end
 
-    assign selected_packet = select_vga ? vga_read_packet : cache_read_packet;
+    /* DMA has one outstanding element and needs no request queue here.
+     * Preserve the VGA/CPU urgency policy; both have priority over DMA. */
+    always_comb begin
+        selected_owner = CACHE;
+        selected_packet = cache_read_packet;
+        
+        if (select_vga) begin
+            selected_owner = VGA;
+            selected_packet = vga_read_packet;
+        end else if (cache_empty & vga_empty) begin
+            /* DMA has least priority */
+            selected_owner = DMA;
+            selected_packet.operation = dma_channel.trx_type;
+            selected_packet.address = dma_channel.trx_addr;
+            selected_packet.data = dma_channel.wdata;
+            selected_packet.strobe = dma_channel.wstrobe;
+        end
+    end
 
     logic owner_room;
     assign owner_room = selected_packet.operation ? !write_owner_full : !read_owner_full;
 
-    assign memory_channel.trx_req = (!cache_empty | !vga_empty) & owner_room;
+    assign memory_channel.trx_req = (!cache_empty | !vga_empty | dma_channel.trx_req) & owner_room;
     assign memory_channel.trx_type = selected_packet.operation;
     assign memory_channel.trx_addr = selected_packet.address;
     assign memory_channel.wdata = selected_packet.data;
     assign memory_channel.wstrobe = selected_packet.strobe;
 
+    /* Accept once the channel is ready */
     assign request_accept = memory_channel.trx_req & memory_channel.ready;
-    assign cache_read = request_accept & !select_vga;
-    assign vga_read = request_accept & select_vga;
 
+    /* Single signals */
+    assign cache_read = request_accept & (selected_owner == CACHE);
+    assign vga_read = request_accept & (selected_owner == VGA);
+
+    /* DMA can go ahead if buffers are not full */
+    assign dma_channel.ready = (selected_owner == DMA) & owner_room & memory_channel.ready;
+
+
+        /* Count VGA consecutive requests for arbitration */
         always_ff @(posedge clk_i `ifdef ASYNC or negedge rst_n_i `endif) begin
             if (!rst_n_i) begin
                 vga_consecutive <= '0;
             end else if (request_accept) begin
                 if (!select_vga) begin
                     vga_consecutive <= '0;
-                end else if (!cache_empty & vga_urgent_i &
-                             (vga_consecutive < VGA_MAX_CONSECUTIVE)) begin
+                end else if (!cache_empty & vga_urgent_i & (vga_consecutive < VGA_MAX_CONSECUTIVE)) begin
                     vga_consecutive <= vga_consecutive + 1'b1;
                 end
             end
@@ -145,8 +172,9 @@ module ddr_arbiter #(
 //      RESPONSE OWNER TRACKING
 //====================================================================================
 
-    logic read_owner, read_owner_empty, read_owner_push, read_owner_pop;
-    logic write_owner, write_owner_empty, write_owner_push, write_owner_pop;
+    logic [1:0] read_owner, write_owner;
+    logic read_owner_empty, read_owner_push, read_owner_pop;
+    logic write_owner_empty, write_owner_push, write_owner_pop;
 
     /* MIG responses are ordered, so an owner FIFO is sufficient. */
     assign read_owner_push = request_accept & !selected_packet.operation;
@@ -156,7 +184,7 @@ module ddr_arbiter #(
 
     synchronous_buffer #(
         .BUFFER_DEPTH           ( OWNER_BUFFER_SIZE ),
-        .DATA_WIDTH             ( 1                 ),
+        .DATA_WIDTH             ( 2                 ),
         .FIRST_WORD_FALL_TROUGH ( 1                 )
     ) read_owner_buffer (
         .clk_i   ( clk_i   ),
@@ -168,13 +196,13 @@ module ddr_arbiter #(
         .empty_o ( read_owner_empty ),
         .full_o  ( read_owner_full  ),
 
-        .write_data_i ( select_vga ),
-        .read_data_o  ( read_owner )
+        .write_data_i ( selected_owner ),
+        .read_data_o  ( read_owner     )
     );
 
     synchronous_buffer #(
         .BUFFER_DEPTH           ( OWNER_BUFFER_SIZE ),
-        .DATA_WIDTH             ( 1                 ),
+        .DATA_WIDTH             ( 2                 ),
         .FIRST_WORD_FALL_TROUGH ( 1                 )
     ) write_owner_buffer (
         .clk_i   ( clk_i   ),
@@ -186,23 +214,29 @@ module ddr_arbiter #(
         .empty_o ( write_owner_empty ),
         .full_o  ( write_owner_full  ),
 
-        .write_data_i ( select_vga  ),
-        .read_data_o  ( write_owner )
+        .write_data_i ( selected_owner ),
+        .read_data_o  ( write_owner    )
     );
 
     assign cache_channel.read_valid = memory_channel.read_valid & (read_owner == CACHE) & !read_owner_empty;
     assign cache_channel.read_error = memory_channel.read_error;
-    assign cache_channel.rdata = memory_channel.rdata;
+    assign cache_channel.rdata      = memory_channel.rdata;
 
     assign vga_channel.read_valid = memory_channel.read_valid & (read_owner == VGA) & !read_owner_empty;
     assign vga_channel.read_error = memory_channel.read_error;
-    assign vga_channel.rdata = memory_channel.rdata;
+    assign vga_channel.rdata      = memory_channel.rdata;
 
     assign cache_channel.write_valid = memory_channel.write_valid & (write_owner == CACHE) & !write_owner_empty;
     assign cache_channel.write_error = memory_channel.write_error;
     
     assign vga_channel.write_valid = memory_channel.write_valid & (write_owner == VGA) & !write_owner_empty;
     assign vga_channel.write_error = memory_channel.write_error;
+
+    assign dma_channel.read_valid  = memory_channel.read_valid & (read_owner == DMA) & !read_owner_empty;
+    assign dma_channel.read_error  = memory_channel.read_error;
+    assign dma_channel.rdata       = memory_channel.rdata;
+    assign dma_channel.write_valid = memory_channel.write_valid & (write_owner == DMA) & !write_owner_empty;
+    assign dma_channel.write_error = memory_channel.write_error;
 
 
 //====================================================================================
