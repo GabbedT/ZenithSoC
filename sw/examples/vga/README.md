@@ -76,8 +76,35 @@ make -C ../../../tb/verilator run \
   VGA_DUMP=$PWD/out/vga_latest.png
 ```
 
+## NCMEM DMA staging
+
+The fractal supports `FRAME_DMA=1`. It fills alternating 1 KiB NCMEM buffers
+with packed RGB444 pixels while DMA copies the other buffer into the DDR
+backbuffer. Each chunk uses an asynchronous word transfer. Rendering waits
+only before reusing an occupied buffer and before presenting the complete
+frame. Both buffers together own all 2 KiB of NCMEM.
+
+```sh
+make VGA_DEMO=fractal FRAME_DMA=1
+```
+
+The default remains `FRAME_DMA=0`: measured staging is slower than direct
+cached stores in these software workloads, including with packed DDR writes.
+`FRAME_BENCHMARK=1` prints
+prepare cycles, display-boundary wait cycles, a framebuffer hash, and DMA
+wait cycles. The cube retains its random-access DDR/depth-buffer renderer.
+See [the measurements](../../../docs/dma_framebuffer_benchmark.md).
+The corrected DDR read/write packing and copy-bandwidth results are in
+[the packing report](../../../docs/dma_ddr_packing.md).
+
 To prepare a card or disk image manually:
 
 ```bash
 ../../../tools/write_sd.sh /dev/sdX out/program.bin 0x2000
 ```
+
+The current fractal DMA path writes each RGB444 pixel directly to NCMEM with a
+halfword store and submits full buffers as word transfers. The latest
+[CPU-path profile](../../../docs/dma_framebuffer_profile.md) separates software
+loop overhead from DMA copy throughput and compares against the original CPU
+baseline.

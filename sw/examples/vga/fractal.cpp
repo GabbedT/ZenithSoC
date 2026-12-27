@@ -1,4 +1,8 @@
 #include <stdint.h>
+#include "../../lib/FrameBenchmark.h"
+#if FRAME_DMA
+#include "../../lib/driver/DMAFrameBuffer.h"
+#endif
 
 #ifndef VGA_HIGH_RES
 #define VGA_HIGH_RES 0
@@ -220,20 +224,49 @@ __attribute__((noinline)) uint16_t render_point_q60(int64_t real, int64_t imagin
 }
 
 template <typename Fixed, uint16_t (*RenderPoint)(Fixed, Fixed)>
-void render_exact(uint16_t* frame, Fixed center_x, Fixed center_y, Fixed step) {
+bool render_exact(uint16_t* frame, Fixed center_x, Fixed center_y, Fixed step, uint32_t* wait_cycles) {
     const Fixed left = center_x - static_cast<Fixed>(WIDTH / 2) * step;
     const Fixed top = center_y + static_cast<Fixed>(HEIGHT / 2) * step;
     Fixed imaginary = top;
+#if FRAME_DMA
+    DMAFrameBuffer output(frame);
+    volatile uint16_t* buffer = reinterpret_cast<volatile uint16_t*>(output.getBuffer());
+    uint32_t buffered = 0;
+#else
     uint16_t* pixel = frame;
+#endif
 
     for (int y = 0; y < HEIGHT; ++y) {
         Fixed real = left;
+#if FRAME_DMA
+        for (int x = 0; x < WIDTH; ++x) {
+            *buffer++ = RenderPoint(real, imaginary);
+            if (++buffered == DMAFrameBuffer::BUFFER_WORDS * 2) {
+                if (output.commit(DMAFrameBuffer::BUFFER_WORDS) != DMA::NO_ERROR) {
+                    return false;
+                }
+                buffer = reinterpret_cast<volatile uint16_t*>(output.getBuffer());
+                buffered = 0;
+            }
+#else
         for (int x = 0; x < WIDTH; ++x) {
             *pixel++ = RenderPoint(real, imaginary);
+#endif
             real += step;
         }
         imaginary -= step;
     }
+#if FRAME_DMA
+    if (output.commit(buffered / 2) != DMA::NO_ERROR) {
+        return false;
+    }
+    const DMA::error_e error = output.finish();
+    *wait_cycles = output.waitCycles;
+    return error == DMA::NO_ERROR;
+#else
+    *wait_cycles = 0;
+    return true;
+#endif
 }
 
 inline bool viewport_can_contain_analytic_interior(int32_t step) {
@@ -248,7 +281,7 @@ inline bool viewport_can_contain_analytic_interior(int32_t step) {
 
 } // namespace
 
-void render_fractal(uint16_t* frame, uint32_t frame_number) {
+bool render_fractal(uint16_t* frame, uint32_t frame_number, uint32_t* wait_cycles) {
     static uint64_t pixel_step_q60;
 
     if (frame_number == 0 || pixel_step_q60 == 0) {
@@ -263,14 +296,15 @@ void render_fractal(uint16_t* frame, uint32_t frame_number) {
 
     if (pixel_step_q60 >= FAST_PIXEL_STEP_Q60) {
         const int32_t step_q14 = static_cast<int32_t>((pixel_step_q60 + (1ull << 45)) >> 46);
-        render_exact<int32_t, render_point_q14>(frame, CENTER_X_Q14, CENTER_Y_Q14, step_q14);
+        return render_exact<int32_t, render_point_q14>(frame, CENTER_X_Q14, CENTER_Y_Q14, step_q14, wait_cycles);
     } else if (pixel_step_q60 >= DEEP_PIXEL_STEP_Q60) {
         const int32_t step_q28 = static_cast<int32_t>((pixel_step_q60 + (1ull << 31)) >> 32);
-        if (viewport_can_contain_analytic_interior(step_q28))
-            render_exact<int32_t, render_point_q28_outer>(frame, CENTER_X_Q28, CENTER_Y_Q28, step_q28);
-        else
-            render_exact<int32_t, render_point_q28_deep>(frame, CENTER_X_Q28, CENTER_Y_Q28, step_q28);
+        if (viewport_can_contain_analytic_interior(step_q28)) {
+            return render_exact<int32_t, render_point_q28_outer>(frame, CENTER_X_Q28, CENTER_Y_Q28, step_q28, wait_cycles);
+        } else {
+            return render_exact<int32_t, render_point_q28_deep>(frame, CENTER_X_Q28, CENTER_Y_Q28, step_q28, wait_cycles);
+        }
     } else {
-        render_exact<int64_t, render_point_q60>(frame, CENTER_X_Q60, CENTER_Y_Q60, static_cast<int64_t>(pixel_step_q60));
+        return render_exact<int64_t, render_point_q60>(frame, CENTER_X_Q60, CENTER_Y_Q60, static_cast<int64_t>(pixel_step_q60), wait_cycles);
     }
 }
