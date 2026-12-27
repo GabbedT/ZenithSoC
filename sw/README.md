@@ -3,7 +3,7 @@
 `sw/` contains the RV32 bare-metal support layer for ZenithSoC. It has no hosted runtime: applications use the linker/startup code supplied by their example or simulation flow and access peripherals through the MMIO drivers.
 
 - `lib/`: common MMIO helpers, platform definitions, and driver headers.
-- `src/`: driver implementations for UART, SPI, SD, Ethernet, GPIO, timer, PRNG, tracing, and audio.
+- `src/`: driver implementations for UART, SPI, SD, Ethernet, GPIO, timer, PRNG, tracing, audio, VGA, and DMA.
 - `bootloader/`: the shared configurable SD-card bootloader used to deploy application binaries to DDR.
 - `examples/`: standalone firmware examples, each with its own linker/startup files and usually a `compile.sh` script.
 - `benchmark/`: CoreMark and Embench-IoT ports with Makefiles for simulation and SD-card images.
@@ -21,6 +21,9 @@ bash compile.sh
 The scripts generate ELF, dump, binary, and hex artifacts as appropriate. Paths and library versions in the legacy scripts may need adjustment for a new workstation; the `cosim` and `vp` Makefiles are the more reproducible build entry points.
 
 ## Benchmarks
+
+The DOOM/VGA framebuffer DMA comparison and reproduction command are in
+[`docs/dma_framebuffer_benchmark.md`](../docs/dma_framebuffer_benchmark.md).
 
 ```bash
 cd sw/benchmark/CoreMark
