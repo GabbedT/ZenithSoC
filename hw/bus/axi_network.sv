@@ -8,7 +8,10 @@ module axi_network #(
     /* Slave's address boundaries */
     parameter int LOW_SLAVE_ADDRESS [AXI_SLAVE_NUMBER] = '{AXI_SLAVE_NUMBER{'0}},
     parameter int HIGH_SLAVE_ADDRESS [AXI_SLAVE_NUMBER] = '{AXI_SLAVE_NUMBER{'1}},
-    parameter int AXI_MASTER_NUMBER = 2
+    parameter int AXI_MASTER_NUMBER = 2,
+    parameter logic [AXI_MASTER_NUMBER-1:0] PIPELINED_READ_MASTERS = '0,
+    parameter logic [AXI_SLAVE_NUMBER-1:0] PIPELINED_READ_SLAVES = '0,
+    parameter int READ_DEPTH = 4
 ) (
     /* Global signals */
     input logic axi_ACLK,
@@ -62,7 +65,10 @@ module axi_network #(
     axi_response_t [AXI_MASTER_NUMBER - 1:0] write_response, read_response;
 
     for (genvar m = 0; m < AXI_MASTER_NUMBER; m++) begin : masters
-        axi_master endpoint (
+        axi_master #(
+            .PIPELINED_READ ( PIPELINED_READ_MASTERS[m] ),
+            .READ_DEPTH     ( READ_DEPTH                )
+        ) endpoint (
             .axi_ACLK    ( axi_ACLK    ),
             .axi_ARESETN ( axi_ARESETN ),
 
@@ -102,7 +108,12 @@ module axi_network #(
     genvar i; generate
 
         for (i = 0; i < AXI_SLAVE_NUMBER; ++i) begin 
-            axi_slave #(LOW_SLAVE_ADDRESS[i], HIGH_SLAVE_ADDRESS[i]) axi_slave_interface (
+            axi_slave #(
+                .LOW_SLAVE_ADDRESS  ( LOW_SLAVE_ADDRESS[i]     ),
+                .HIGH_SLAVE_ADDRESS ( HIGH_SLAVE_ADDRESS[i]    ),
+                .PIPELINED_READ     ( PIPELINED_READ_SLAVES[i] ),
+                .READ_DEPTH         ( READ_DEPTH               )
+            ) axi_slave_interface (
                 .axi_ACLK    ( axi_ACLK    ), 
                 .axi_ARESETN ( axi_ARESETN ), 
 
@@ -145,6 +156,8 @@ module axi_network #(
     axi_router #(
         .N_SLAVE  ( AXI_SLAVE_NUMBER  ),
         .N_MASTER ( AXI_MASTER_NUMBER ),
+        .PIPELINED_READ ( PIPELINED_READ_SLAVES ),
+        .READ_DEPTH ( READ_DEPTH ),
         
         .LOW_SLAVE_ADDRESS  ( LOW_SLAVE_ADDRESS  ),
         .HIGH_SLAVE_ADDRESS ( HIGH_SLAVE_ADDRESS )
