@@ -35,6 +35,7 @@ memory/on_chip_memory.sv
 -F bus/_bus.f
 
 -F dma/_dma.f
+-F gpu/_gpu.f
 
 -F io/ethernet/_ethernet.f
 -F io/sd/_sd.f

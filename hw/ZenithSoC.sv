@@ -1205,6 +1205,49 @@ module ZenithSoC #(
 
 
 //====================================================================================
+//      PRISMA GPU
+//====================================================================================
+
+    localparam _GPU_ = _DMA_ + DMA_DEVICE_NUMBER;
+
+    dev2ddr_interface gpu_vertex_channel();
+    dev2ddr_interface gpu_primitive_channel();
+    dev2ddr_interface gpu_read_channel();
+    dev2ddr_interface gpu_write_channel();
+
+    gpu graphics_processor (
+        .clk_i   ( sys_clk ),
+        .rst_n_i ( reset_n ),
+
+        .interrupt_o ( interrupt_source[GPU_IRQ] ),
+
+        .write_i         ( write_request[_GPU_]      ),
+        .write_address_i ( write_address[_GPU_][8:2] ),
+        .write_data_i    ( write_data[_GPU_]         ),
+        .write_strobe_i  ( write_strobe[_GPU_]       ),
+        .write_error_o   ( write_error[_GPU_]        ),
+        .write_done_o    ( write_done[_GPU_]         ),
+
+        .read_i         ( read_request[_GPU_]      ),
+        .read_address_i ( read_address[_GPU_][8:2] ),
+        .read_data_o    ( read_data[_GPU_]         ),
+        .read_error_o   ( read_error[_GPU_]        ),
+        .read_done_o    ( read_done[_GPU_]         ),
+
+        .vertex_channel    ( gpu_vertex_channel    ),
+        .primitive_channel ( gpu_primitive_channel ),
+
+        .read_channel  ( gpu_read_channel  ),
+        .write_channel ( gpu_write_channel )
+    );
+
+    assign write_busy[_GPU_] = 1'b0;
+    assign write_ready[_GPU_] = 1'b1;
+    assign read_busy[_GPU_] = 1'b0;
+    assign read_ready[_GPU_] = 1'b1;
+
+
+//====================================================================================
 //      CACHE TO DDR INTERFACE
 //====================================================================================
 
@@ -1244,6 +1287,12 @@ module ZenithSoC #(
         .cache_channel  ( cache_ddr_channel  ),
         .vga_channel    ( vga_ddr_channel    ),
         .dma_channel    ( dma_ddr_channel    ),
+
+        .gpu_vertex_channel    ( gpu_vertex_channel    ),
+        .gpu_primitive_channel ( gpu_primitive_channel ),
+        .gpu_read_channel      ( gpu_read_channel      ),
+        .gpu_write_channel     ( gpu_write_channel     ),
+
         .memory_channel ( memory_ddr_channel ),
 
         .vga_urgent_i ( vga_ddr_urgent )
