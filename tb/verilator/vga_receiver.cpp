@@ -1,14 +1,27 @@
+/*
+ * Recover the pixel clock and active raster from the simulated VGA pins
+ * Present completed rasters in X11, publish RGB PNGs atomically, and assemble
+ * recorded frames into an MP4 on simulator shutdown when requested
+ */
+
 #include "vga_receiver.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <numeric>
 #include <sstream>
 #include <utility>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <zlib.h>
 
 #ifdef ZTB_HAVE_X11
@@ -16,6 +29,12 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 #endif
+
+namespace fs = std::filesystem;
+
+extern char** environ;
+
+//===== Live X11 viewer =======================================================
 
 struct VgaReceiver::Viewer {
 #ifdef ZTB_HAVE_X11
@@ -119,6 +138,10 @@ struct VgaReceiver::Viewer {
             }
         }
 
+        present();
+    }
+
+    void present() {
         XPutImage(display,
                   window,
                   gc,
@@ -175,10 +198,13 @@ struct VgaReceiver::Viewer {
 #else
     bool open(unsigned) { return false; }
     void render(const std::vector<uint32_t>&) {}
+    void present() {}
     void set_title(uint64_t, double, double, double) {}
     bool poll(bool&) { return false; }
 #endif
 };
+
+//===== VGA signal decoder ====================================================
 
 VgaReceiver::VgaReceiver(VgaReceiverOptions options)
     : options_(std::move(options)),
@@ -187,6 +213,10 @@ VgaReceiver::VgaReceiver(VgaReceiverOptions options)
     options_.scale = std::clamp(options_.scale, 1U, 4U);
 
     if (!options_.enabled)
+        return;
+
+    capture_failed_ = !prepare_recording();
+    if (capture_failed_)
         return;
 
     std::cout << "[VGA] receiver enabled: 640x480 RGB444, 25 MHz pixel stream\n";
@@ -199,7 +229,7 @@ VgaReceiver::VgaReceiver(VgaReceiverOptions options)
         } else {
             viewer_.reset();
             std::cerr << "[VGA] WARN: X11 display unavailable; continuing headless\n";
-            if (options_.dump_path.empty()) {
+            if (options_.dump_path.empty() && options_.frames_dir.empty()) {
                 options_.dump_path = "out/vga_latest.png";
                 std::cerr << "[VGA] latest complete frame will be written to "
                           << options_.dump_path << "\n";
@@ -208,9 +238,7 @@ VgaReceiver::VgaReceiver(VgaReceiverOptions options)
     }
 }
 
-VgaReceiver::~VgaReceiver() {
-    finish();
-}
+VgaReceiver::~VgaReceiver() = default;
 
 void VgaReceiver::reset_decoder() {
     have_previous_sync_ = false;
@@ -335,7 +363,7 @@ void VgaReceiver::complete_frame() {
     if (previous_frame_sample_ != 0) {
         const uint64_t frame_cycles = samples_ - previous_frame_sample_;
         if (frame_cycles != 0)
-            signal_fps_ = 100000000.0 / static_cast<double>(frame_cycles);
+            signal_fps_ = double(kSystemClockHz) / static_cast<double>(frame_cycles);
     }
     previous_frame_sample_ = samples_;
 
@@ -353,7 +381,7 @@ void VgaReceiver::complete_frame() {
     } else if (frame_hash != previous_frame_hash_) {
         const uint64_t content_cycles = samples_ - previous_content_sample_;
         if (content_cycles != 0)
-            content_fps_ = 100000000.0 / static_cast<double>(content_cycles);
+            content_fps_ = double(kSystemClockHz) / static_cast<double>(content_cycles);
         previous_frame_hash_ = frame_hash;
         previous_content_sample_ = samples_;
     }
@@ -382,6 +410,14 @@ void VgaReceiver::complete_frame() {
     if (!options_.dump_path.empty() && !write_png(options_.dump_path))
         std::cerr << "[VGA] WARN: cannot write " << options_.dump_path << "\n";
 
+    if (!options_.frames_dir.empty()) {
+        const std::string path = frame_path(frame_count_);
+        if (!write_png(path)) {
+            std::cerr << "[VGA] ERROR: cannot write " << path << "\n";
+            capture_failed_ = true;
+        }
+    }
+
     if (frame_count_ == 1) {
         std::cout << "[VGA] received frame 1; FPS measurement started\n";
     } else if (frame_count_ == 2 || (frame_count_ % 10) == 0) {
@@ -401,7 +437,167 @@ void VgaReceiver::poll_viewer() {
     if (viewer_->poll(redraw))
         quit_requested_ = true;
     if (redraw && have_complete_frame_)
-        viewer_->render(frame_);
+        viewer_->present();
+}
+
+//===== Frame and video capture ===============================================
+
+bool VgaReceiver::prepare_recording() {
+    if (options_.frames_dir.empty() && !options_.video_path.empty()) {
+        fs::path frames_dir = options_.video_path;
+        frames_dir.replace_extension();
+        frames_dir += "_frames";
+        options_.frames_dir = frames_dir.string();
+    }
+
+    if (options_.frames_dir.empty())
+        return true;
+
+    const fs::path directory = options_.frames_dir;
+    std::error_code error;
+    fs::create_directories(directory, error);
+    if (error) {
+        std::cerr << "[VGA] ERROR: cannot create frame directory "
+                  << directory << ": " << error.message() << "\n";
+        return false;
+    }
+
+    /* A capture directory holds one ordered frame sequence */
+    fs::directory_iterator entry(directory, error);
+    const fs::directory_iterator end;
+    for (; !error && entry != end; entry.increment(error)) {
+        const fs::path& path = entry->path();
+        if (path.filename().string().starts_with("frame_") && path.extension() == ".png") {
+            std::cerr << "[VGA] ERROR: " << directory
+                      << " already contains numbered frames; choose a fresh directory\n";
+            return false;
+        }
+    }
+    if (error) {
+        std::cerr << "[VGA] ERROR: cannot read frame directory "
+                  << directory << ": " << error.message() << "\n";
+        return false;
+    }
+
+    if (!options_.video_path.empty()) {
+        const fs::path video_dir = fs::path(options_.video_path).parent_path();
+        if (!video_dir.empty())
+            fs::create_directories(video_dir, error);
+        if (error) {
+            std::cerr << "[VGA] ERROR: cannot create video directory "
+                      << video_dir << ": " << error.message() << "\n";
+            return false;
+        }
+    }
+
+    std::cout << "[VGA] recording complete frames in " << directory << "\n";
+    return true;
+}
+
+std::string VgaReceiver::frame_path(uint64_t index) const {
+    std::ostringstream name;
+    name << "frame_" << std::setfill('0') << std::setw(6) << index << ".png";
+    return (fs::path(options_.frames_dir) / name.str()).string();
+}
+
+bool VgaReceiver::encode_video() const {
+    /* Publish the result after the encoder has closed the complete file */
+    const fs::path video_path = fs::path(".") / options_.video_path;
+    std::string temporary = video_path.string() + ".tmp.XXXXXX";
+    const int file = mkstemp(temporary.data());
+    if (file < 0) {
+        std::cerr << "[VGA] ERROR: cannot create temporary video for "
+                  << options_.video_path << ": " << std::strerror(errno) << "\n";
+        return false;
+    }
+    close(file);
+
+    if (!encode_mp4(temporary)) {
+        std::cerr << "[VGA] ERROR: encoding failed; PNG frames remain in "
+                  << options_.frames_dir << "\n";
+        std::remove(temporary.c_str());
+        return false;
+    }
+
+    if (std::rename(temporary.c_str(), options_.video_path.c_str()) != 0) {
+        std::cerr << "[VGA] ERROR: cannot write video " << options_.video_path
+                  << ": " << std::strerror(errno) << "\n";
+        std::remove(temporary.c_str());
+        return false;
+    }
+
+    std::cout << "[VGA] video: " << options_.video_path << "\n";
+    return true;
+}
+
+static bool run_encoder(std::vector<std::string> arguments, int& start_error) {
+    std::vector<char*> argv;
+    for (std::string& argument : arguments)
+        argv.push_back(argument.data());
+    argv.push_back(nullptr);
+
+    pid_t encoder;
+    start_error = posix_spawnp(&encoder, argv.front(), nullptr, nullptr, argv.data(), environ);
+    if (start_error != 0)
+        return false;
+
+    int status;
+    pid_t waited;
+    do {
+        waited = waitpid(encoder, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+
+    return waited == encoder && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+bool VgaReceiver::encode_mp4(const std::string& path) const {
+    /* Encode at the simulated VGA refresh rate, independent of host speed */
+    const unsigned frame_cycles = kHorizontalTotal * kVerticalTotal * kSystemClocksPerPixel;
+    const unsigned divisor = std::gcd(kSystemClockHz, frame_cycles);
+    const std::string rate_numerator = std::to_string(kSystemClockHz / divisor);
+    const std::string rate = rate_numerator + "/" + std::to_string(frame_cycles / divisor);
+    const fs::path frames_dir = fs::path(".") / options_.frames_dir;
+
+    /* Both encoders treat percent signs as part of the frame number pattern */
+    std::string input_pattern;
+    for (const char character : frames_dir.string()) {
+        input_pattern += character;
+        if (character == '%')
+            input_pattern += character;
+    }
+    input_pattern = (fs::path(input_pattern) / "frame_%06d.png").string();
+
+    int start_error;
+    if (run_encoder({
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+            "-framerate", rate, "-start_number", "1", "-i", input_pattern,
+            "-frames:v", std::to_string(frame_count_), "-c:v", "libx264",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", path
+        }, start_error)) {
+        return true;
+    }
+    if (start_error != ENOENT) {
+        std::cerr << "[VGA] ERROR: FFmpeg could not encode the video\n";
+        return false;
+    }
+
+    /* Select a time scale that represents each frame interval exactly */
+    if (run_encoder({
+            "gst-launch-1.0", "-q", "-e", "multifilesrc",
+            "location=" + input_pattern, "start-index=1", "stop-index=" + std::to_string(frame_count_),
+            "caps=image/png,framerate=" + rate,
+            "!", "pngdec", "!", "videoconvert", "!", "video/x-raw,format=I420", "!", "x264enc",
+            "!", "mp4mux", "faststart=true", "trak-timescale=" + rate_numerator,
+            "movie-timescale=" + rate_numerator, "!", "filesink", "location=" + path
+        }, start_error)) {
+        return true;
+    }
+
+    if (start_error == ENOENT)
+        std::cerr << "[VGA] ERROR: install FFmpeg or GStreamer to encode MP4\n";
+    else
+        std::cerr << "[VGA] ERROR: GStreamer could not encode the video\n";
+    return false;
 }
 
 static void write_u32_be(std::ostream& output, uint32_t value) {
@@ -432,11 +628,6 @@ static bool write_png_chunk(std::ostream& output,
 }
 
 bool VgaReceiver::write_png(const std::string& path) const {
-    const std::string temporary = path + ".tmp";
-    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-    if (!output)
-        return false;
-
     std::vector<uint8_t> scanlines(kHeight * (1 + kWidth * 3));
     for (unsigned y = 0; y < kHeight; ++y) {
         uint8_t* row = &scanlines[y * (1 + kWidth * 3)];
@@ -459,6 +650,11 @@ bool VgaReceiver::write_png(const std::string& path) const {
         return false;
     compressed.resize(compressed_size);
 
+    const std::string temporary = path + ".tmp";
+    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+    if (!output)
+        return false;
+
     static constexpr uint8_t signature[8] = {
         0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a
     };
@@ -476,28 +672,21 @@ bool VgaReceiver::write_png(const std::string& path) const {
         8, 2, 0, 0, 0
     };
 
-    if (!write_png_chunk(output, "IHDR", ihdr, sizeof(ihdr)) ||
-        !write_png_chunk(output,
-                         "IDAT",
-                         compressed.data(),
-                         compressed.size()) ||
-        !write_png_chunk(output, "IEND", nullptr, 0))
-        return false;
-
+    const bool chunks_written = write_png_chunk(output, "IHDR", ihdr, sizeof(ihdr)) &&
+                                write_png_chunk(output, "IDAT", compressed.data(), compressed.size()) &&
+                                write_png_chunk(output, "IEND", nullptr, 0);
     output.close();
 
-    if (!output)
-        return false;
-    if (std::rename(temporary.c_str(), path.c_str()) != 0) {
+    if (!chunks_written || !output || std::rename(temporary.c_str(), path.c_str()) != 0) {
         std::remove(temporary.c_str());
         return false;
     }
     return true;
 }
 
-void VgaReceiver::finish() {
+bool VgaReceiver::finish() {
     if (finished_ || !options_.enabled)
-        return;
+        return !capture_failed_;
     finished_ = true;
 
     poll_viewer();
@@ -518,4 +707,17 @@ void VgaReceiver::finish() {
             std::cerr << "[VGA] WARN: no complete frame available for "
                       << options_.dump_path << "\n";
     }
+
+    if (!options_.frames_dir.empty() && !capture_failed_) {
+        if (frame_count_ == 0) {
+            std::cerr << "[VGA] ERROR: no complete frame available for recording\n";
+            capture_failed_ = true;
+        } else {
+            std::cout << "[VGA] PNG sequence: " << options_.frames_dir << "\n";
+            if (!options_.video_path.empty())
+                capture_failed_ = !encode_video();
+        }
+    }
+
+    return !capture_failed_;
 }
