@@ -22,6 +22,9 @@ package vga_pkg;
 
 
     typedef struct packed {
+        /* Bit 21 selects the densely packed PrismaGPU surface format */
+        logic packed_rgb444;
+
         /* The last visible pixel has entered horizontal blanking */
         logic early_frame_done_interrupt;
 
