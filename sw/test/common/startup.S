@@ -59,12 +59,14 @@ _start:
 .type interrupt_entry, @function
 
 interrupt_entry:
+#ifndef INTERRUPT_VECTORED
     addi  sp, sp, -128
+    sw    x5,  20(sp)
+#endif
 
     sw    x1,   4(sp)
     sw    x3,  12(sp)
     sw    x4,  16(sp)
-    sw    x5,  20(sp)
     sw    x6,  24(sp)
     sw    x7,  28(sp)
     sw    x8,  32(sp)
@@ -164,42 +166,22 @@ interrupt_vector_table:
     j     interrupt_vector_6
     j     interrupt_vector_7
     j     interrupt_vector_8
+    j     interrupt_vector_9
+    j     interrupt_vector_10
 
-interrupt_vector_0:
-    li    t0, 0
+/* Save t0 before using it as the slot number, even if an interrupt
+ * arrives in the middle of a compiler-generated expression */
+.macro VECTOR_ENTRY slot
+interrupt_vector_\slot:
+    addi  sp, sp, -128
+    sw    t0, 20(sp)
+    li    t0, \slot
     j     interrupt_entry
+.endm
 
-interrupt_vector_1:
-    li    t0, 1
-    j     interrupt_entry
-
-interrupt_vector_2:
-    li    t0, 2
-    j     interrupt_entry
-
-interrupt_vector_3:
-    li    t0, 3
-    j     interrupt_entry
-
-interrupt_vector_4:
-    li    t0, 4
-    j     interrupt_entry
-
-interrupt_vector_5:
-    li    t0, 5
-    j     interrupt_entry
-
-interrupt_vector_6:
-    li    t0, 6
-    j     interrupt_entry
-
-interrupt_vector_7:
-    li    t0, 7
-    j     interrupt_entry
-
-interrupt_vector_8:
-    li    t0, 8
-    j     interrupt_entry
+.irp slot, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+    VECTOR_ENTRY \slot
+.endr
 
 .option pop
 #endif

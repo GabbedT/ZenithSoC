@@ -1,12 +1,16 @@
 # ZenithSoC software tests
 
 This directory contains self-checking bare-metal tests intended for the full
-SoC Verilator environment. Every test codebase lives under `tests/<name>/` and
-declares the library drivers it needs in `test.mk`.
+SoC Verilator environment. The [GPU suite](gpu/README.md) lives in `gpu/`.
+The other suites live under `tests/<name>/`. Each suite declares the library
+drivers it needs in `test.mk`. Run `make list` to see the available suites.
 
 ```bash
 source setenv.sh
 cd sw/test
+make -C gpu benchmark
+make regress TEST=gpu
+make run TEST=gpu CASE=demo VGA=1
 make build TEST=io_direct_interrupt
 make run TEST=io_direct_interrupt CASE=timer
 make regress TEST=io_direct_interrupt

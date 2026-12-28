@@ -1,5 +1,12 @@
+/*
+ * Shared bare-metal test interrupt dispatcher
+ *
+ * Record each device event before acknowledging it, and track the physical
+ * trap entry separately so vectored tests can verify the selected slot
+ */
 #include "interrupt.h"
 
+#include "driver/GPU.h"
 #include "mmio.h"
 
 volatile uint32_t interruptCount[INTERRUPT_COUNT] = {0};
@@ -85,6 +92,20 @@ extern "C" void interruptDispatch(uint32_t cause) {
         case BUS_ERROR_INTERRUPT:
             ++unexpectedInterrupts;
         break;
+
+        case GPU_INTERRUPT: {
+            GPU gpu;
+            const uint32_t ge = gpu.getGeometryInterrupts();
+            const uint32_t re = gpu.getRasterInterrupts();
+
+            interruptEvent[vector] = ge | (re << 16);
+            gpu.clearGeometryInterrupts(ge).clearRasterInterrupts(re);
+            break;
+        }
+
+        default:
+            ++unexpectedInterrupts;
+            return;
     }
 
     ++interruptCount[vector];
