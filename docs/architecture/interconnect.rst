@@ -121,7 +121,11 @@ in its polled status register at ``0x0001_A414``.
 This fabric reaches the existing peripheral, boot-memory and non-cacheable
 memory windows. See :doc:`memory_map` for their addresses. Cached DDR traffic
 uses a separate interconnect. The DMA also connects directly to the DDR
-arbiter, below VGA and cache traffic in priority. The DDR endpoints retain
+arbiter alongside the cache, VGA, and four PrismaGPU channels. Arbitration
+rotates among eligible clients within each direction and alternates between
+reads and writes under contention. Urgent VGA requests have bounded priority.
+Independent owner queues route read data and write completions in order.
+The DDR endpoints retain
 and pack 128-bit blocks; AXI transfers remain 32-bit. DMA prefetches up to four
 NCMEM elements within the current destination DDR packet, with an internal
 response queue. Other IO sources and IO destinations use serialized DMA reads.

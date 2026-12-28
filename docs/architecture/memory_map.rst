@@ -79,6 +79,9 @@ Peripheral windows
    * - DMA
      - ``0x0001_A400``
      - ``0x0001_A41F``
+   * - PrismaGPU
+     - ``0x0001_C400``
+     - ``0x0001_C5FF``
 
 
 Register references
@@ -94,6 +97,8 @@ register enumerations are kept in the shared packages:
 * ``hw/utils/pkg/apu_pkg.sv``
 * ``hw/utils/pkg/trace_unit_pkg.sv``
 * ``hw/utils/pkg/dma_pkg.sv``
+* ``hw/gpu/PrismaGPU/hw/pkg/ge_registers_pkg.sv`` and
+  ``re_registers_pkg.sv``, with the additional :doc:`video_system` feeder status
 
 Interrupt vectors
 -----------------
@@ -135,6 +140,12 @@ timer interrupts separately and treats bus errors as the non-maskable input.
    * - Bus error
      - 8
      - AXI read/write error
+   * - VGA
+     - 9
+     - Display event
+   * - PrismaGPU
+     - 10
+     - Combined enabled geometry and raster events
 
 These values are the ``*_IRQ`` constants in ``soc_parameters``; they are not
 derived from peripheral declaration order.

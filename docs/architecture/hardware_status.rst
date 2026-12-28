@@ -15,19 +15,13 @@ The top-level configuration defines and instantiates the following blocks:
 * instruction and data cache complexes, on-chip memory, and DDR interfaces;
 * the AXI-style bus network;
 * UART, timer, GPIO, SPI, Ethernet, PRNG, APU, SD, and trace unit;
-* the nine-source interrupt controller, including the bus-error source.
+* DMA, PrismaGPU and the VGA scanout controller.
+* the eleven-source interrupt controller, including the bus-error source.
 
 The default build has one instance of each listed peripheral. The GPIO
 interface is eight one-bit GPIO instances exposed as ``pin_io[0][7:0]``.
 
-Present in RTL but not integrated
----------------------------------
-
-The VGA implementation under ``hw/io/vga/`` has its own controller, line
-buffer, sprite support, and register block. It is not currently included by
-``hw/_zenithSoC.f``, is not instantiated by ``ZenithSoC.sv``, and has no VGA
-ports on the current SoC top level. Its page is therefore listed separately
-under :doc:`../peripherals/vga`.
+See :doc:`video_system` for the shared framebuffer and DDR interfaces.
 
 Recent hardware changes reflected here
 ---------------------------------------
