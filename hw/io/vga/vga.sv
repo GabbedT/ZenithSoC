@@ -45,6 +45,7 @@ module vga #(
 //      REGISTERS
 //====================================================================================
 
+    logic packed_rgb444;
     logic enable_video, video_on, buffer_empty, frame_done, early_frame_done;
     logic flush_sequencer, flush_line_buffer;
 
@@ -62,8 +63,9 @@ module vga #(
         .rst_n_i     ( rst_n_i ),
         .interrupt_o ( interrupt_o ),
 
-        .enable_video_o ( enable_video ),
-        .resolution_o   ( resolution ),
+        .enable_video_o      ( enable_video      ),
+        .packed_rgb444_o     ( packed_rgb444     ),
+        .resolution_o        ( resolution        ),
         .frame_buffer_base_o ( frame_buffer_base ),
         .frame_buffer_size_o ( frame_buffer_size ),
 
@@ -114,8 +116,9 @@ module vga #(
         .display_i   ( enable_video ),
         .flush_i     ( flush_sequencer ),
 
-        .base_address_i ( frame_buffer_base ),
-        .size_i         ( frame_buffer_size ),
+        .packed_rgb444_i ( packed_rgb444     ),
+        .base_address_i  ( frame_buffer_base ),
+        .size_i          ( frame_buffer_size ),
 
         .full_i   ( buffer_full   ),
 
