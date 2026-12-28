@@ -1,17 +1,16 @@
-VGA controller (RTL under development)
+VGA controller
 =======================================
 
 The repository contains a VGA controller under ``hw/io/vga/``. It supports
-640x480 and 800x600 timing, a line buffer, RGB output, and a small sprite
-path. The register implementation also contains framebuffer auto-increment,
-frame/event status, and sprite table access.
+320x240 and 640x480 framebuffers, a line buffer, RGB output, and a small sprite
+path. The register bank exposes scanout configuration, frame events and
+sprite table access.
 
 Signal interface
 -----------------
 
 Port directions are relative to the standalone ``vga`` module. Its register
-signals use the same local SoC request/response convention as the integrated
-peripherals, but the block currently has no top-level integration.
+signals use the local SoC request/response convention.
 
 .. list-table:: VGA module signals
    :header-rows: 1
@@ -36,19 +35,19 @@ peripherals, but the block currently has no top-level integration.
    * - ``write_i`` / ``read_i``
      - Input
      - 1 each
-     - Register or framebuffer write/read requests.
+     - Register or sprite table requests.
    * - ``write_address_i`` / ``read_address_i``
      - Input
-     - ``$clog2(BUFFER_SIZE)+1`` each
-     - Register or framebuffer word address.
+     - 7 each
+     - Register or sprite table word address.
    * - ``write_data_i[31:0]``
      - Input
      - 32
-     - Register or pixel write data.
+     - Register or sprite table write data.
    * - ``write_done_o`` / ``read_done_o``
      - Output
      - 1 each
-     - Completion responses; each mirrors its request in the current RTL.
+     - Each completion mirrors its request.
    * - ``write_error_o`` / ``read_error_o``
      - Output
      - 1 each
@@ -65,16 +64,9 @@ peripherals, but the block currently has no top-level integration.
 Integration status
 ------------------
 
-This block is not part of the current ``ZenithSoC`` top level. It is absent
-from ``hw/_zenithSoC.f``, is not instantiated in ``hw/ZenithSoC.sv``, and no
-VGA pins are exposed by that module. Consequently it has no current SoC MMIO
-base address or interrupt vector and should not be used by firmware targeting
-the integrated design.
-
-RTL reference
--------------
-
-The standalone module is ``hw/io/vga/vga.sv`` and its register package is
-``hw/utils/pkg/vga_pkg.sv``. Before documenting it as an integrated
-peripheral, connect it to the top-level filelist, add the external ports and
-address/interrupt entries, and add a VP or full-SoC test.
+The controller in ``hw/io/vga/vga.sv`` drives the top-level VGA pins.
+Its MMIO base is ``0x0001_8400`` and its interrupt vector is 9.
+VGA control bit 21 selects packed RGB444 from PrismaGPU when written
+with scanout disabled. It resets to zero for legacy 16-bit pixel slots.
+See ``hw/utils/pkg/vga_pkg.sv`` for the register layout and
+:doc:`../architecture/video_system` for the shared framebuffer.

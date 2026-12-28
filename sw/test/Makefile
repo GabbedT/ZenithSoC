@@ -1,7 +1,7 @@
 # ======================================================================
 # ZenithSoC bare-metal test build.
 #
-# Select a test codebase with TEST=<directory under tests/>. Each test owns
+# Select a test codebase with TEST=<suite>. Each test owns
 # a test.mk file that lists the library drivers it needs.
 # ======================================================================
 
@@ -13,12 +13,14 @@ TRACE ?= 0
 MAX_CYCLES ?= 50000000
 
 ROOT      := $(abspath ../..)
-TEST_DIR  := tests/$(TEST)
+TEST_DIR  := $(if $(wildcard $(TEST)/test.mk),$(TEST),tests/$(TEST))
 COMMON    := common
-BUILD     := out/$(TEST)/$(CASE)
-ELF       := $(BUILD)/firmware.elf
-DUMP      := $(BUILD)/firmware.dump
-BOOT_ELF  := $(BUILD)/boot_rom.elf
+
+# A suite may set its default CASE in test.mk
+BUILD      = out/$(TEST)/$(CASE)
+ELF        = $(BUILD)/firmware.elf
+DUMP       = $(BUILD)/firmware.dump
+BOOT_ELF   = $(BUILD)/boot_rom.elf
 VERILATOR := $(ROOT)/tb/verilator
 
 ifeq ($(wildcard $(TEST_DIR)/test.mk),)
@@ -86,8 +88,11 @@ regress:
 		$(MAKE) run TEST=$(TEST) CASE=$$case_name TRACE=$(TRACE) MAX_CYCLES=$(MAX_CYCLES); \
 	done
 
+SUITE_FILES := $(wildcard */test.mk tests/*/test.mk)
+SUITE_NAMES := $(notdir $(patsubst %/test.mk,%,$(SUITE_FILES)))
+
 list:
-	@find tests -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort
+	@printf '%s\n' $(sort $(SUITE_NAMES))
 
 $(ELF): $(OBJS) $(COMMON)/linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJS) $(LIBGCC)
@@ -110,6 +115,8 @@ $(BUILD)/test_%.o: $(TEST_DIR)/%.cpp | $(BUILD)
 
 $(BUILD)/test_asm_%.o: $(TEST_DIR)/%.S | $(BUILD)
 	$(CXX) -x assembler-with-cpp $(ASFLAGS) -c $< -o $@
+
+$(BUILD)/common_interrupt.o: $(COMMON)/interrupt.h $(ROOT)/sw/lib/driver/GPU.h
 
 $(BUILD)/common_%.o: $(COMMON)/%.cpp | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@

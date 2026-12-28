@@ -1,3 +1,5 @@
+/* Map peripheral base addresses using the device spacing in soc_parameters */
+
 #define MMIO_START 0x00004000
 
 #define DEVICE_INTERLEAVE (1 << 13)
@@ -37,3 +39,6 @@
 
 /* DMA base address */
 #define DMA_BASE (VGA_BASE + DEVICE_INTERLEAVE)
+
+/* GPU base address */
+#define GPU_BASE (DMA_BASE + DEVICE_INTERLEAVE)

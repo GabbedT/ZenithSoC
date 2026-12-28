@@ -1,46 +1,40 @@
 Video System
 ============
 
-The Video System is the general future-development area for graphics,
-display, and high-bandwidth memory movement. These blocks are not part of the
-current ``ZenithSoC`` top-level integration; this page describes the intended
-architecture and the current RTL status.
+The CPU and DMA can program PrismaGPU over the peripheral bus. The geometry
+engine (GE) reads triangles from DDR and can either store processed primitives
+in DDR or feed them directly to the raster engine (RE). The RE accesses
+commands, primitives, textures, depth and RGB444 color through independent
+read and write ports. VGA scans a completed color surface from DDR.
 
-Components
-----------
+Registers and submission
+------------------------
 
-.. list-table:: Video System roadmap
-   :header-rows: 1
-   :widths: 22 20 58
+The GPU window starts at ``0x0001_C400``. GE occupies offsets 0x000–0x0FF
+and RE occupies 0x100–0x1FF. Both banks share interrupt vector 10. The
+read-only word at 0x090 reports the SoC feeder status. Bits 0 through 4
+are busy, done, invalid range, primitive overflow and DDR error respectively.
 
-   * - Component
-     - Status
-     - Scope
-   * - VGA
-     - RTL present, not integrated
-     - Standalone timing generator, line buffer, RGB output, and sprite path.
-       See :doc:`../peripherals/vga` for its current module interface.
-   * - GPU
-     - Future development
-     - Graphics accelerator for rendering or composition before display.
-       No current top-level module, address window, or interrupt assignment.
-   * - DMA engine
-     - Future development
-     - High-bandwidth transfers between memory and video or peripheral
-       buffers. No current top-level module or descriptor interface.
-   * - Multi-master bus
-     - Future development
-     - Arbitration and routing for CPU, GPU, and DMA masters. The current
-       interconnect has a single CPU-side master path.
+Use 16-byte aligned DDR addresses in the 128 MiB aperture starting at
+``0x8000_0000``. GE ranges have exclusive ends and contain whole 64-byte
+records. START snapshots the ranges. In buffered mode wait for successful
+GE completion before drawing the resulting primitives. In direct mode start
+RE first, then GE. The stream ends after the final vertex response and
+PrismaGPU drains all remaining work.
 
-VGA status
-----------
+Scanout and ownership
+---------------------
 
-The existing VGA RTL is under ``hw/io/vga/`` and is not included by the
-current ``hw/_zenithSoC.f`` file list. It is not instantiated by
-``hw/ZenithSoC.sv``, and the top level exposes no VGA pins, MMIO window, or
-interrupt vector. The standalone block supports 640x480 and 800x600 timing,
-a line buffer, RGB output, and a small sprite path.
+CPU caches do not snoop DMA or GPU transfers. Fence before handing off
+dirty buffers and again before reading completed results. Never modify
+a live scanout surface. Program VGA with the DDR-relative byte offset
+of a completed framebuffer. Set VGA control bit 21 while disabled to scan
+packed GPU surfaces at three bytes per pair of RGB444 pixels. The reset
+default uses one 16-bit slot per pixel. Both formats support 320×240 and
+640×480 surfaces.
+
+See ``sw/test/gpu/README.md`` for examples and ``tb/verilator/README.md``
+for live viewing, PNG sequences and MP4 recording.
 
 .. toctree::
    :maxdepth: 1

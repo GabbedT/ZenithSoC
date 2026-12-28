@@ -15,7 +15,8 @@ SECTIONS {
 
     .init_array : {
         __init_array_start = .;
-        *(.init_array*)
+        /* Startup walks these constructors indirectly, so keep them across --gc-sections */
+        KEEP(*(.init_array*))
         __init_array_end = .;
     } > ddr
 

@@ -8,6 +8,7 @@ module vga_registers (
 
     /* Configuration */
     output logic enable_video_o,
+    output logic packed_rgb444_o,
     output resolution_t resolution_o,
     output logic [26:0] frame_buffer_base_o,
     output logic [19:0] frame_buffer_size_o,
@@ -74,6 +75,7 @@ module vga_registers (
             if (!rst_n_i) begin 
                 enable_interrupt <= '0;
                 enable_video <= 1'b0;
+                packed_rgb444_o <= 1'b0;
                 resolution <= _640x480_;
             end else if (write_register & (write_address == VGA_CTLR_STATUS)) begin
                 if (write_strobe_i[0]) begin
@@ -88,6 +90,9 @@ module vga_registers (
 
                 if (write_strobe_i[2]) begin
                     enable_interrupt[4] <= write_data_i[2][4];
+
+                    /* Change the format only while the pixel reservoir is empty */
+                    if (!enable_video) packed_rgb444_o <= write_data_i[2][5];
                 end
             end 
         end 
@@ -96,6 +101,7 @@ module vga_registers (
         always_comb begin
             status_register = '0;
 
+            status_register.packed_rgb444 = packed_rgb444_o;
             status_register.early_frame_done_interrupt = enable_interrupt[4];
             status_register.early_frame_done = early_frame_done_i;
             status_register.vsync_counter = vsync_counter_i;
@@ -335,7 +341,7 @@ module vga_registers (
             read_data_o = '0;
 
             case (read_address)
-                VGA_CTLR_STATUS: read_data_o = {{11{1'b0}}, status_register};
+                VGA_CTLR_STATUS: read_data_o = {{10{1'b0}}, status_register};
 
                 VGA_FRM_BUF_BASE: read_data_o = {{5{1'b0}}, frame_buffer_base};
 

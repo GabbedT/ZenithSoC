@@ -1,3 +1,5 @@
+zenith_public.vlt
+
 ../../hw/utils/defs/vivado.svh
 
 ../../hw/cpu/ApogeoRV/hw/inc/headers/apogeo_memory_map.svh
@@ -35,6 +37,7 @@
 -F ../../hw/bus/_bus.f
 
 -F ../../hw/dma/_dma.f
+-F ../../hw/gpu/_gpu.f
 
 -F ../../hw/io/ethernet/_ethernet.f
 -F ../../hw/io/sd/_sd.f
@@ -56,4 +59,3 @@
 sd_card_model.sv
 perf_counters.sv
 zenith_tb_top.sv
-zenith_public.vlt

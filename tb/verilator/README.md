@@ -7,10 +7,15 @@ same protocol model as `vp/` and accepts a binary or byte-oriented hex image.
 
 ## Quick start
 
-Example: 
+Initialize the ApogeoRV and PrismaGPU submodules and source `setenv.sh`
+from the repository root. The build uses `patch` to resolve a CPU/GPU opcode
+collision in the [pinned GPU revision](../../hw/gpu/README.md). Local IP
+edits stay untouched.
+
+From `tb/verilator/`, try the [GPU demo](../../sw/test/gpu/README.md).
 
 ```bash
-make run DDR=../../../cosim/out/firmware.elf BOOT=../../../cosim/out/boot.elf
+make -C ../../sw/test/gpu demo VGA=1
 ```
 
 SD boot example (the application ELF supplies symbols but is not preloaded in
@@ -40,12 +45,15 @@ make run \
 | `VGA=1` | decode the physical VGA pins and open a live X11 window | `0` |
 | `VGA_SCALE=1..4` | integer scale of the live VGA window | `1` |
 | `VGA_DUMP=path.png` | keep the latest complete decoded frame as a PNG file | – |
+| `VGA_FRAMES=dir` | save every complete decoded frame as a numbered PNG | – |
+| `VGA_VIDEO=path.mp4` | encode those frames into an MP4 at shutdown | – |
+| `VGA_FRAME_LIMIT=N` | stop successfully after N complete VGA frames (`0` = unlimited) | `0` |
 | `ISA=...` | ISA string for the disassembler (match the firmware toolchain) | `rv32im_zfinx_zba_zbs_zicsr` |
 
 Other targets: `make build`, `make wave` (open the latest FST in GTKWave),
 `make info`, `make clean`.
 
-## Live VGA receiver
+## VGA viewer and capture
 
 Framebuffer DMA measurements can run directly from the repository root:
 
@@ -71,17 +79,45 @@ make run DDR=firmware.elf VGA=1 VGA_SCALE=2 TRACE=0
 
 The X11 dependency is detected automatically at build time. On a headless
 machine the simulation continues and `VGA=1` falls back to
-`out/vga_latest.png`. A deterministic headless capture can be requested
-explicitly (with or without the live window):
+`out/vga_latest.png` unless a numbered frame capture is active. Close the
+window, or press `q` or Escape in it, to stop the simulation cleanly.
+
+To keep only the latest complete image, use `VGA_DUMP`. The receiver
+atomically replaces the PNG after each complete frame, so another process
+can open it while the simulation runs.
 
 ```bash
 make run DDR=firmware.elf VGA_DUMP=out/vga_latest.png TRACE=0
 ```
 
-`VGA_DUMP` is a standard RGB PNG atomically replaced after every complete
-frame, so it can also be opened or watched by another process while the
-simulation is running. Close the window, or press `q`/Escape in it, to stop
-the simulation cleanly.
+To capture a sequence, select a fresh directory. This example stops after
+120 complete frames unless the firmware exits earlier.
+
+```bash
+make run DDR=firmware.elf TRACE=0 VGA_FRAMES=out/demo_frames VGA_FRAME_LIMIT=120
+```
+
+The receiver creates the directory and writes `frame_000001.png`,
+`frame_000002.png`, and so on at the native 640×480 resolution. Each complete
+scanout produces a PNG, including repeated images. Add `VGA=1` to watch while
+recording, or `VGA_VIDEO` to make an MP4 on exit. When `VGA_FRAMES` is omitted,
+the video option saves the PNGs alongside the video in a directory derived
+from its name (for example, `out/demo_frames` for `out/demo.mp4`).
+
+```bash
+make run DDR=firmware.elf TRACE=0 VGA_VIDEO=out/demo.mp4 VGA_FRAME_LIMIT=120
+```
+
+MP4 encoding uses `ffmpeg` with `libx264` on `PATH`. If FFmpeg is unavailable,
+the simulator tries `gst-launch-1.0` with the `pngdec`, `videoconvert`,
+`x264enc`, and `mp4mux` plugins. Playback uses the simulated VGA refresh
+rate of about 59.52 FPS. The PNGs stay available even if encoding fails.
+Choose a new capture directory for each run so previous sequences remain
+intact. Relative paths in these commands resolve from `tb/verilator`.
+
+When invoking the simulator directly, use `+vga_frames=directory`,
+`+vga_video=path.mp4`, and `+vga_frame_limit=N`. The live and latest-image
+options are `+vga`, `+vga_scale=N`, and `+vga_dump=path.png`.
 
 The live-window title and the headless log report three rates: `signal FPS`,
 measured in simulated 100 MHz SoC cycles between complete frames; `content

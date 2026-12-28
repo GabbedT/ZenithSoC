@@ -1,3 +1,8 @@
+/*
+ * Drive the Verilated ZenithSoC with firmware, optional SD storage, and a
+ * 100 MHz clock while collecting instruction traces, counters, and VGA output
+ */
+
 // ============================================================================
 //   1. Build the Verilated model (zenith_tb_top: ZenithSoC + internal DDR/ROM).
 //   2. Load a firmware ELF (and optional boot ELF) into the DUT DDR/ROM through
@@ -327,6 +332,8 @@ public:
     }
 
     svScope scope() const { return top_scope_; }
+    bool vga_capture_failed() const { return vga_.capture_failed(); }
+    bool finish_vga() { return vga_.finish(); }
 
     // --- Firmware loading ---------------------------------------------------
     // User words (>= USER_BASE) go to the DDR model (relative addressing);
@@ -408,6 +415,9 @@ public:
         while (!finished_ && !g_stop_requested && !Verilated::gotFinish()) {
             tick();
 
+            if (vga_.capture_failed())
+                return 2;
+
             if (vga_.quit_requested()) {
                 std::cout << "[ZTB] VGA window closed -> stop\n";
                 return 0;
@@ -428,6 +438,11 @@ public:
                     std::cout << "[ZTB] FAIL\n";
                     return 1;
                 }
+            }
+
+            if (vga_.frame_limit_reached()) {
+                std::cout << "[ZTB] reached VGA frame limit (" << vga_.frame_count() << ") -> stop\n";
+                return 0;
             }
 
             if (max_cycles_ && cycles_ >= max_cycles_) {
@@ -645,10 +660,7 @@ int main(int argc, char** argv) {
     bool enable_wave  = false;
     bool enable_print = true;
     bool preload_ddr = false;
-    bool enable_vga = false;
-    bool live_vga = false;
-    std::string vga_dump_path;
-    unsigned vga_scale = 1;
+    VgaReceiverOptions vga_options;
     uint64_t trace_start = 0;
     uint64_t max_cycles = 0;   // 0 = unlimited
 
@@ -678,13 +690,23 @@ int main(int argc, char** argv) {
             framebuffer_bytes = std::stoul(a.substr(19), nullptr, 0);
         }
         else if (a == "+vga") {
-            enable_vga = true;
-            live_vga = true;
+            vga_options.enabled = true;
+            vga_options.live = true;
         } else if (a.rfind("+vga_dump=", 0) == 0) {
-            enable_vga = true;
-            vga_dump_path = a.substr(10);
+            vga_options.enabled = true;
+            vga_options.dump_path = a.substr(10);
+        } else if (a.rfind("+vga_frames=", 0) == 0) {
+            vga_options.enabled = true;
+            vga_options.frames_dir = a.substr(12);
+        } else if (a.rfind("+vga_video=", 0) == 0) {
+            vga_options.enabled = true;
+            vga_options.video_path = a.substr(11);
+        } else if (a.rfind("+vga_frame_limit=", 0) == 0) {
+            vga_options.frame_limit = std::stoull(a.substr(17));
+            if (vga_options.frame_limit != 0)
+                vga_options.enabled = true;
         } else if (a.rfind("+vga_scale=", 0) == 0) {
-            vga_scale = std::stoul(a.substr(11));
+            vga_options.scale = std::stoul(a.substr(11));
         } else if (a.rfind("+trace_start=", 0) == 0)
             trace_start = std::stoull(a.substr(13));
         else if (a.rfind("+max_cycles=", 0) == 0)
@@ -695,7 +717,8 @@ int main(int argc, char** argv) {
         std::cerr << "[ZTB] usage: " << argv[0]
                   << " +firmware=fw.elf [+boot=boot.elf] [+wave] [+notrace]"
                   << " [+sd=image.bin|hex] [+sd_block=N] [+max_cycles=N]"
-                  << " [+vga] [+vga_dump=frame.png] [+vga_scale=1..4]\n";
+                  << " [+vga] [+vga_dump=frame.png] [+vga_scale=1..4]"
+                  << " [+vga_frames=directory] [+vga_video=video.mp4] [+vga_frame_limit=N]\n";
         return 2;
     }
 
@@ -715,12 +738,6 @@ int main(int argc, char** argv) {
     uart_capture_open("out");
     g_trace_file.open("out/trace.txt", std::ios::out | std::ios::trunc);
 
-    VgaReceiverOptions vga_options;
-    vga_options.enabled = enable_vga;
-    vga_options.live = live_vga;
-    vga_options.scale = vga_scale;
-    vga_options.dump_path = vga_dump_path;
-
     g_sim = new Sim(enable_wave,
                     enable_print,
                     trace_start,
@@ -729,6 +746,10 @@ int main(int argc, char** argv) {
     if (!g_sim->scope()) {
         std::cerr << "[ZTB] FATAL: DPI scope zenith_tb_top not found\n";
         return 4;
+    }
+    if (g_sim->vga_capture_failed()) {
+        delete g_sim;
+        return 2;
     }
 
     // SD boot loads the application; explicit preload leaves SD for data.
@@ -783,6 +804,9 @@ int main(int argc, char** argv) {
     if (!sd_path.empty() && !fw_path.empty() && !preload_ddr) {
         g_sim->verify_ddr_image(img);
     }
+
+    if (!g_sim->finish_vga() && rc == 0)
+        rc = 2;
 
     delete g_sim;
     g_sim = nullptr;

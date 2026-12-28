@@ -260,6 +260,17 @@ package soc_parameters;
 
 
 //====================================================================================
+//      PRISMA GPU
+//====================================================================================
+
+    /* Two banks of 64 words each, aligned to the complete register window */
+    localparam GPU_DEVICE_NUMBER = 1;
+    localparam GPU_DEVICE_SPACE = 128;
+    localparam GPU_BASE_ADDRESS = DMA_BASE_ADDRESS + 2**13;
+    localparam GPU_END_ADDRESS = GPU_BASE_ADDRESS + (GPU_DEVICE_SPACE * 4) - 1;
+
+
+//====================================================================================
 //      MMIO PARAMETERS
 //====================================================================================
 
@@ -277,8 +288,9 @@ package soc_parameters;
     localparam TIMER_IRQ = 7;
     localparam BUS_ERROR_IRQ = 8;
     localparam VGA_IRQ = 9;
+    localparam GPU_IRQ = 10;
 
-    localparam INTERRUPT_SOURCES = 10;
+    localparam INTERRUPT_SOURCES = 11;
 
     /* Devices connected to AXI network */
     localparam NETWORK_DEVICES = UART_DEVICE_NUMBER + 
@@ -293,7 +305,8 @@ package soc_parameters;
                                  SD_DEVICE_NUMBER +
                                  TRACE_UNIT_DEVICE_NUMBER +
                                  VGA_DEVICE_NUMBER +
-                                 DMA_DEVICE_NUMBER;
+                                 DMA_DEVICE_NUMBER +
+                                 GPU_DEVICE_NUMBER;
 
 
     /* To add more than 1 device, increase the parameter and add the device address into 
@@ -328,7 +341,9 @@ package soc_parameters;
 
         VGA_BASE_ADDRESS,
 
-        DMA_BASE_ADDRESS
+        DMA_BASE_ADDRESS,
+
+        GPU_BASE_ADDRESS
     };
 
     localparam int HIGH_SLAVE_ADDRESS [NETWORK_DEVICES] = '{
@@ -356,7 +371,9 @@ package soc_parameters;
 
         VGA_END_ADDRESS,
 
-        DMA_END_ADDRESS
+        DMA_END_ADDRESS,
+
+        GPU_END_ADDRESS
     };
 
 endpackage : soc_parameters

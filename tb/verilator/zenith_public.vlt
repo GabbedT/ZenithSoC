@@ -14,3 +14,8 @@ public_flat_rd -module "back_end" -var "writeback_result_o"
 public_flat_rd -module "load_unit" -var "queue_request"
 public_flat_rd -module "load_unit" -var "forward_direct_match_i"
 public_flat_rd -module "load_unit" -var "forward_queued_match_i"
+
+/* Only the CPU trace interface assigns raw exception codes to its enum
+ * Keep enum checks enabled elsewhere to catch opcode name collisions */
+lint_off -rule ENUMVALUE -file "*/ApogeoRV/hw/back_end/back_end.sv" -lines 645
+lint_off -rule ENUMVALUE -file "*/ApogeoRV/hw/ApogeoRV.sv" -lines 442

@@ -1,3 +1,5 @@
+/* Map VGA scanout, event and sprite registers and provide the framebuffer control API */
+
 #ifndef VGA_H
 #define VGA_H
 
@@ -76,7 +78,10 @@ public:
         /* Enable early-frame-done interrupt */
         unsigned int earlyFrameDoneInt : 1;
 
-        unsigned int padding : 11;
+        /* Select densely packed RGB444 while the display is disabled */
+        unsigned int packedRgb444 : 1;
+
+        unsigned int padding : 10;
     };
     
     /* Event register fields */

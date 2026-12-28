@@ -1,3 +1,5 @@
+/* Declare the shared test runtime interrupt vectors, event counters and bounded waits */
+
 #ifndef TEST_INTERRUPT_H
 #define TEST_INTERRUPT_H
 
@@ -13,7 +15,8 @@ enum interruptVector_e {
     UART_INTERRUPT = 6,
     TIMER_INTERRUPT = 7,
     BUS_ERROR_INTERRUPT = 8,
-    INTERRUPT_COUNT = 9
+    GPU_INTERRUPT = 10,
+    INTERRUPT_COUNT = 11
 };
 
 extern volatile uint32_t interruptCount[INTERRUPT_COUNT];

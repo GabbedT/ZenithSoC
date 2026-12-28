@@ -40,9 +40,8 @@ What is integrated
 ------------------
 
 The current top level includes UART, timer, GPIO, SPI, Ethernet, PRNG, APU,
-SD, trace, on-chip non-cacheable memory, and the DDR interface. VGA RTL is
-present in the repository but is not connected to the current top level; it
-has no SoC address or external pins yet. See
+SD, trace, on-chip non-cacheable memory, DMA, PrismaGPU, VGA and DDR.
+The :doc:`video_system` shares DDR with the CPU. See
 :doc:`hardware_status` for the integration boundary and
 :doc:`memory_map` for the addresses and interrupt vectors.
 

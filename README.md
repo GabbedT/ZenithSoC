@@ -31,8 +31,7 @@ Check the documentation:
 
 The current integrated top level contains ApogeoRV, instruction and data
 caches, boot/on-chip/DDR memory paths, UART, SPI, Ethernet, SD, GPIO, timer,
-PRNG, tracing, and audio capture/synthesis. VGA RTL is present but is not
-connected to the current SoC top level.
+PRNG, tracing, audio capture/synthesis, DMA, PrismaGPU and VGA scanout.
 
 ## Prerequisites
 
@@ -47,6 +46,31 @@ source setenv.sh
 The script discovers the default tool locations and exports the project and
 Spike paths. Override `RISCV_GCC`, `VERILATOR`, or the Spike variables when
 your tools live elsewhere.
+
+## Render and record GPU output
+
+After sourcing the environment, run these commands from the repository root.
+See [GPU integration](hw/gpu/README.md) for submodule setup and the
+[GPU software guide](sw/test/gpu/README.md) for programming and test details.
+
+```bash
+make -C sw/test/gpu benchmark
+make -C sw/test/gpu mesh-video
+make -C sw/test/gpu regress
+make -C sw/test/gpu pipeline
+make -C sw/test/gpu check-video
+make -C sw/test/gpu demo VGA=1
+make -C sw/test/gpu demo VGA_VIDEO=out/demo.mp4
+```
+
+The `benchmark` target compares CPU, CPU + DMA, CPU + GPU and CPU + GPU + DMA
+on four frames with 256 textured, depth-tested triangles each.
+The `mesh-video` target records 300 animated frames to `tb/verilator/out/prisma-mesh.mp4`.
+The `pipeline` target compares serial and overlapped CPU, GPU and DMA work
+over eight frames. `check-video` verifies every displayed pixel in order.
+The last command saves numbered PNGs and an H.264 video under
+`tb/verilator/out/`. Use `VGA_FRAMES=out/frames` alone for PNGs only.
+Each recording needs a fresh frame directory.
 
 ## Build and run firmware
 

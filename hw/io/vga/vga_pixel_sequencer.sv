@@ -14,6 +14,7 @@ module vga_pixel_sequencer #(
     input logic flush_i,
 
     /* Frame buffer */
+    input logic packed_rgb444_i,
     input logic [26:0] base_address_i,
     input logic [19:0] size_i,
 
@@ -134,7 +135,13 @@ module vga_pixel_sequencer #(
     logic [7:0] reservoir_insert_index;
 
 
-    assign extract_pixel = display_i & !flush_i & (reservoir_size >= PIXEL_WIDTH) & !full_i;
+    /* The GPU stores contiguous RGB nibbles. Legacy VGA surfaces keep
+     * each pixel in the low twelve bits of a sixteen-bit slot */
+    localparam int PACKED_WIDTH = $bits(pixel_t);
+    logic [RESERVOIR_COUNT_WIDTH - 1:0] pixel_bits;
+
+    assign pixel_bits = packed_rgb444_i ? PACKED_WIDTH : PIXEL_WIDTH;
+    assign extract_pixel = display_i & !flush_i & (reservoir_size >= pixel_bits) & !full_i;
 
     assign load_reservoir = display_i & !flush_i & bundle_valid & (reservoir_size <= RESERVOIR_LOAD_LIMIT);
 
@@ -158,8 +165,8 @@ module vga_pixel_sequencer #(
 
             /* Remove the pixel at the bottom of the bit stream first. */
             if (extract_pixel) begin
-                reservoir_after_extract = reservoir >> PIXEL_WIDTH;
-                reservoir_size_after_extract = reservoir_size - PIXEL_WIDTH;
+                reservoir_after_extract = packed_rgb444_i ? (reservoir >> PACKED_WIDTH) : (reservoir >> PIXEL_WIDTH);
+                reservoir_size_after_extract = reservoir_size - pixel_bits;
             end
 
             reservoir_insert_index = reservoir_size_after_extract[7:0];
@@ -242,7 +249,7 @@ module vga_pixel_sequencer #(
      * downstream line buffer can accept it. */
     assert property (@(posedge clk_i)
         disable iff (!rst_n_i || !display_i)
-        write_o |-> (reservoir_size >= PIXEL_WIDTH && !full_i))
+        write_o |-> (reservoir_size >= pixel_bits && !full_i))
         else $error("VGA sequencer emitted a pixel without space/data");
 
     /* The dynamic part-select must always remain inside the 256-bit reservoir. */

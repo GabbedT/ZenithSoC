@@ -3,7 +3,8 @@
 `sw/` contains the RV32 bare-metal support layer for ZenithSoC. It has no hosted runtime: applications use the linker/startup code supplied by their example or simulation flow and access peripherals through the MMIO drivers.
 
 - `lib/`: common MMIO helpers, platform definitions, and driver headers.
-- `src/`: driver implementations for UART, SPI, SD, Ethernet, GPIO, timer, PRNG, tracing, audio, VGA, and DMA.
+- `src/`: driver implementations for UART, SPI, SD, Ethernet, GPIO, timer, PRNG, tracing, audio, VGA, DMA, and PrismaGPU.
+- [`test/gpu/`](test/gpu/README.md) contains the GPU suite, benchmark and VGA demo.
 - `bootloader/`: the shared configurable SD-card bootloader used to deploy application binaries to DDR.
 - `examples/`: standalone firmware examples, each with its own linker/startup files and usually a `compile.sh` script.
 - `benchmark/`: CoreMark and Embench-IoT ports with Makefiles for simulation and SD-card images.
